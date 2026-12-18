@@ -18,7 +18,7 @@ test(
     async function launch() {
       child = spawn(process.execPath, [resolve("server.js")], {
         cwd,
-        env: { ...process.env, PORT: "0", HOST: "127.0.0.1" },
+        env: { ...process.env, PGHOST: "", PORT: "0", HOST: "127.0.0.1" },
       });
       const [line] = await Promise.race([
         once(child.stdout, "data"),

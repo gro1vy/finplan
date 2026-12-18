@@ -1,0 +1,45 @@
+name: finplan
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: finplan
+      POSTGRES_USER: finplan
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run sh init-env.sh}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U finplan -d finplan"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3080
+      TZ: ${APP_TZ:-Asia/Tomsk}
+      PGHOST: db
+      PGUSER: finplan
+      PGDATABASE: finplan
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Run sh init-env.sh}
+      APP_KEY: ${APP_KEY:?Run sh init-env.sh}
+    ports:
+      - "127.0.0.1:${APP_PORT:-3080}:3080"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3080/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+volumes:
+  pgdata:

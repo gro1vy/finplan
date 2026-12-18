@@ -1,25 +1,15 @@
 import http from "node:http";
-import { DatabaseSync } from "node:sqlite";
-import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
-import { empty, settle, apply } from "./public/core.js";
-mkdirSync("data", { recursive: true, mode: 0o700 });
-const db = new DatabaseSync("data/book.sqlite");
-db.exec(
-  "CREATE TABLE IF NOT EXISTS book(id INTEGER PRIMARY KEY, token TEXT, rev INTEGER, body TEXT)",
-);
-db.prepare("INSERT OR IGNORE INTO book VALUES(1,?,0,?)").run(
-  randomBytes(24).toString("hex"),
-  JSON.stringify(empty()),
-);
-const read = () => db.prepare("SELECT * FROM book WHERE id=1").get();
-const token = read().token;
+import { connect } from "./storage.js";
+
+import { readFileSync } from "node:fs";
+import { settle, apply } from "./public/core.js";
+const { read, save, token } = await connect();
 const today = () =>
   new Intl.DateTimeFormat("sv-SE", {
     timeZone: process.env.TZ || "Asia/Tomsk",
   }).format(new Date());
-function update(x) {
-  const { body, rev } = read(),
+async function update(x) {
+  const { body, rev } = await read(),
     s = JSON.parse(body),
     t = today();
   if (x && x.rev !== rev)
@@ -28,11 +18,15 @@ function update(x) {
   if (x) apply(s, x, t);
   const next = JSON.stringify(s),
     r = rev + Number(next !== body);
-  if (r !== rev)
-    db.prepare("UPDATE book SET rev=?,body=? WHERE id=1").run(r, next);
+  if (r !== rev && !(await save(next, rev)))
+    throw Error("Данные изменились. Обновите страницу и повторите.");
   return { ...s, rev: r, t };
 }
-setInterval(() => update(), 60000);
+setInterval(
+  () =>
+    update().catch((e) => console.error("Не удалось обновить данные", e.code)),
+  60000,
+);
 const types = {
   "/": "text/html",
   "/app.js": "text/javascript",
@@ -57,6 +51,10 @@ const server = http
     };
     try {
       const path = req.url;
+      if (path === "/health") {
+        await read();
+        return send(200, { ok: true });
+      }
       if (Object.hasOwn(types, path)) {
         const file = readFileSync(
           "public" + (path === "/" ? "/index.html" : path),
@@ -84,11 +82,14 @@ const server = http
         !(req.headers.cookie || "").split("; ").includes("session=" + token)
       )
         return send(401, { error: "Введите ключ доступа" });
-      send(200, update(x?.key === token ? null : x));
+      send(200, await update(x?.key === token ? null : x));
     } catch (e) {
+      if (e.code) return send(503, { error: "База временно недоступна" });
       send(400, { error: e.message });
     }
   })
   .listen(process.env.PORT || 3080, process.env.HOST || "127.0.0.1", () =>
-    console.log("Порт", server.address().port, "Ключ доступа:", token),
+    process.env.PGHOST
+      ? console.log("Порт", server.address().port)
+      : console.log("Порт", server.address().port, "Ключ доступа:", token),
   );
