@@ -1,0 +1,11 @@
+# Enable on the server by copying this file to compose.override.yaml.
+services:
+  app:
+    networks:
+      default: {}
+      proxy:
+        aliases: [finplan-web]
+networks:
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:-web-proxy}

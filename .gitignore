@@ -8,3 +8,5 @@ node_modules/
 *.dump
 *.sql
 .idea/
+compose.override.yaml
+deploy/caddy/config/sites/*.caddy

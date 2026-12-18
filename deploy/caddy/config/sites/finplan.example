@@ -1,0 +1,3 @@
+budget.example.com {
+	reverse_proxy finplan-web:3080
+}
