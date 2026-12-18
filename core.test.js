@@ -1,0 +1,256 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  empty,
+  nextPayment,
+  settle,
+  apply,
+  total,
+  forecast,
+  occurs,
+  add,
+} from "./public/core.js";
+const t = "2026-01-30";
+function setup(extra = {}) {
+  const s = empty();
+  settle(s, t);
+  apply(
+    s,
+    {
+      kind: "account",
+      type: "flex",
+      rate: 36.5,
+      period: "daily",
+      label: "Вклад",
+      amount: 100000,
+      ...extra,
+    },
+    t,
+  );
+  apply(
+    s,
+    { kind: "account", type: "plain", label: "Карта", amount: 10000 },
+    t,
+  );
+  return s;
+}
+test("Дневная капитализация и повторный запрос", () => {
+  const s = setup();
+  settle(s, add(t, 10));
+  assert.equal(s.accounts[0].balance, 101005);
+  settle(s, add(t, 10));
+  assert.equal(s.events.length, 12);
+});
+test("Изменение ставки сохраняет накопленное за предыдущие дни", () => {
+  const s = setup({ period: "month" });
+  settle(s, "2026-01-31");
+  apply(s, { kind: "rate", id: 0, rate: 73 }, "2026-01-31");
+  assert.equal(total(s), 110000);
+  settle(s, "2026-02-01");
+  assert.equal(total(s), 110300);
+});
+test("Пополнение раз в месяц, блокировка снятия и выплата при закрытии", () => {
+  const s = setup({
+    type: "locked",
+    end: "2026-02-02",
+    basis: "actual",
+    rule: "once",
+    period: "month",
+  });
+  const x = { kind: "transfer", id: 1, to: 0, amount: 1000 };
+  apply(s, x, t);
+  assert.throws(() => apply(s, x, t));
+  assert.equal(total(s), 110000);
+  const reverse = { ...x, id: 0, to: 1 };
+  assert.throws(() => apply(s, reverse, t));
+  settle(s, "2026-02-01");
+  apply(s, x, "2026-02-01");
+  settle(s, "2026-02-02");
+  apply(s, reverse, "2026-02-02");
+  assert.equal(total(s), 110304);
+  settle(s, "2026-02-10");
+  assert.equal(total(s), 110304);
+});
+test("Первые N дней с открытия", () => {
+  const s = setup({ type: "locked", end: "2026-02-10", rule: "days", days: 2 });
+  const income = (date) =>
+    apply(s, { date, kind: "income", label: "Тест", id: 0, amount: 100 }, date);
+  income(add(t, 1));
+  assert.throws(() => income(add(t, 2)));
+});
+test("Два дня каждые две недели, прогноз не меняет остатки", () => {
+  const s = setup({ rate: 0 });
+  apply(
+    s,
+    {
+      kind: "expense",
+      date: t,
+      label: "Спорт",
+      amount: 500,
+      id: 1,
+      repeat: "week",
+      days: [5, 6],
+      interval: 2,
+    },
+    t,
+  );
+  const p = s.plans[0];
+  assert.ok(occurs(p, t) && occurs(p, add(t, 1)) && !occurs(p, add(t, 7)));
+  assert.equal(forecast(s, t, add(t, 14))[add(t, 14)], 108500);
+  assert.equal(total(s), 110000);
+  const x = { kind: "confirm", index: 0, date: t };
+  apply(s, x, t);
+  assert.throws(() => apply(s, x, t));
+  assert.equal(total(s), 109500);
+});
+test("Отдельный кредит, доход, корректировка и конец месяца", () => {
+  const s = setup({ rate: 0 });
+  for (const [kind, amount] of [
+    ["loan", 500],
+    ["income", 1200],
+    ["expense", 300],
+  ])
+    apply(
+      s,
+      {
+        kind,
+        amount,
+        id: 1,
+        date: add(t, 1),
+        label: kind,
+        repeat: kind === "expense" ? "month" : "no",
+        days: [31],
+        interval: 1,
+      },
+      t,
+    );
+  apply(s, { kind: "adjust", amount: 5000, id: 1 }, t);
+  assert.equal(s.events.at(-1).value, -5000);
+  assert.equal(forecast(s, t, "2026-02-28")["2026-02-28"], 105400);
+});
+test("Существующий вклад: полная первая выплата и новый день", () => {
+  const s = setup({
+    type: "locked",
+    period: "month",
+    end: "2026-06-30",
+    rate: 12,
+    rule: "once",
+  });
+  const a = s.accounts[0];
+  delete a.payDay;
+  delete a.basis;
+  assert.deepEqual(nextPayment(a, t), { date: "2026-02-01", value: 1019 });
+  apply(
+    s,
+    { kind: "schedule", id: 0, payDay: 31, rule: "none", basis: "full" },
+    t,
+  );
+  assert.throws(() =>
+    apply(s, { kind: "transfer", id: 1, to: 0, amount: 1 }, t),
+  );
+  assert.throws(() =>
+    apply(s, { kind: "income", id: 0, date: t, amount: 1, label: "Тест" }, t),
+  );
+  const f = forecast(s, t, "2026-03-31");
+  assert.equal(f["2026-01-31"], 111000);
+  assert.equal(f["2026-02-27"], 111000);
+  assert.equal(f["2026-02-28"], 112010);
+  settle(s, "2026-03-31");
+  assert.equal(total(s), f["2026-03-31"]);
+  assert.equal(s.events.filter((e) => e.kind === "interest").length, 3);
+});
+test("День выплаты накопительного счёта, проверка границ", () => {
+  const s = setup({ period: "month", payDay: 5 });
+  for (const payDay of [0, 32, 1.5])
+    assert.throws(() => apply(s, { kind: "schedule", id: 0, payDay }, t));
+  settle(s, "2026-02-04");
+  assert.equal(total(s), 110000);
+  settle(s, "2026-02-05");
+  assert.equal(total(s), 110600);
+});
+test("Закрытие между выплатами и смена ставки", () => {
+  const s = setup({
+    type: "locked",
+    basis: "full",
+    period: "month",
+    rate: 12,
+    payDay: 31,
+    end: "2026-03-01",
+    rule: "none",
+  });
+  settle(s, "2026-02-05");
+  apply(s, { kind: "rate", id: 0, rate: 24 }, "2026-02-05");
+  settle(s, "2026-03-02");
+  assert.deepEqual(
+    s.events.slice(2).map((e) => e.value),
+    [1000, 2020, 68],
+  );
+});
+test("Полный период до добавления вклада, капитализация и февраль", () => {
+  const s = setup({
+    type: "locked",
+    period: "month",
+    payDay: 1,
+    end: "2026-04-15",
+    rate: 12,
+    rule: "none",
+    amount: 36500000,
+  });
+  const f = forecast(s, t, "2026-03-01");
+  assert.equal(nextPayment(s.accounts[0], t).value, 372000);
+  settle(s, "2026-02-01");
+  assert.equal(total(s), f["2026-02-01"]);
+  const feb = Math.round((36872000 * 0.12 * 28) / 365);
+  assert.equal(nextPayment(s.accounts[0], "2026-02-01").value, feb);
+  settle(s, "2026-03-01");
+  assert.equal(total(s), f["2026-03-01"]);
+  assert.equal(s.accounts[0].balance, 36872000 + feb);
+});
+test("Перенос одной выплаты и возврат к графику без повторного начисления", () => {
+  const s = setup({
+    type: "locked",
+    period: "month",
+    end: "2026-04-15",
+    rate: 36.5,
+    rule: "none",
+  });
+  const a = s.accounts[0];
+  const change = {
+    kind: "reschedule",
+    scope: "once",
+    id: 0,
+    date: "2026-02-04",
+  };
+  for (const date of [t, "2026-04-16"])
+    assert.throws(() => apply(s, { ...change, date }, t));
+  apply(s, change, t);
+  assert.deepEqual(nextPayment(a, t), { date: change.date, value: 3400 });
+  const f = forecast(s, t, "2026-03-01");
+  settle(s, "2026-02-03");
+  assert.equal(total(s), 110000);
+  settle(s, change.date);
+  assert.equal(total(s), f[change.date]);
+  assert.deepEqual(nextPayment(a, change.date), {
+    date: "2026-03-01",
+    value: 2585,
+  });
+  settle(s, "2026-03-01");
+  assert.equal(total(s), f["2026-03-01"]);
+});
+test("Изменить число на 31-е, отменить разовый перенос и сохранить историю", () => {
+  const s = setup({ period: "month" });
+  const change = {
+    kind: "reschedule",
+    scope: "monthly",
+    id: 0,
+    date: "2026-01-31",
+  };
+  apply(s, change, t);
+  settle(s, change.date);
+  const history = structuredClone(s.events);
+  apply(s, { ...change, scope: "once", date: "2026-02-10" }, change.date);
+  assert.equal(nextPayment(s.accounts[0], change.date).date, "2026-02-10");
+  apply(s, { ...change, scope: "reset" }, change.date);
+  assert.equal(nextPayment(s.accounts[0], change.date).date, "2026-02-28");
+  assert.deepEqual(s.events, history);
+});
