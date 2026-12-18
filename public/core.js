@@ -4,6 +4,10 @@ export const day = (d) => new Date(d + "T00:00:00Z"),
   diff = (a, b) => (day(a) - day(b)) / 86400000,
   weekday = (d) => day(d).getUTCDay() || 7,
   monday = (d) => add(d, 1 - weekday(d));
+// Keep account IDs stable for events and plans. Legacy books use creation order.
+export function accountOrder(s) {
+  return s.accountOrder ?? s.accounts.map((_, id) => id);
+}
 export function empty() {
   return { accounts: [], events: [], plans: [], goals: [], limit: 0 };
 }
@@ -212,6 +216,7 @@ export function apply(s, x, t) {
         funding(b, x);
       }
     }
+    s.accountOrder?.push(s.accounts.length);
     s.accounts.push(b);
     record(s, t, s.accounts.length - 1, amount, "open", "Открытие счёта");
     return;
@@ -243,6 +248,24 @@ export function apply(s, x, t) {
     return;
   }
   check(Number.isInteger(id) && a, "Сначала добавьте счёт");
+  if (kind === "editAccount") {
+    const label = name(x.label);
+    check(
+      !s.accounts.some((b, i) => i !== id && b.label === label),
+      "Такой счёт уже есть",
+    );
+    check(
+      Number.isInteger(x.position) &&
+        x.position >= 1 &&
+        x.position <= s.accounts.length,
+      "Выберите место в списке",
+    );
+    const order = accountOrder(s).filter((i) => i !== id);
+    order.splice(x.position - 1, 0, id);
+    a.label = label;
+    s.accountOrder = order;
+    return;
+  }
   if (kind === "reschedule") {
     check(a.period === "month" && !(t >= a.end));
     check(["once", "monthly", "reset"].includes(x.scope));
@@ -301,7 +324,7 @@ export function apply(s, x, t) {
     check(["week", "month", "no"].includes(repeat));
     if (repeat !== "no") {
       check(
-        kind === "expense" &&
+        ["expense", "income"].includes(kind) &&
           Array.isArray(days) &&
           days.length &&
           days.every(
@@ -312,7 +335,7 @@ export function apply(s, x, t) {
           ),
         "Выберите дни повторения",
       );
-      check([1, 2].includes(interval));
+      if (repeat === "week") check([1, 2].includes(interval));
     }
     s.plans.push({
       kind,

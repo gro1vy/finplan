@@ -13,6 +13,7 @@ import {
   cycleStart,
   scheduled,
   nextPayment,
+  accountOrder,
   empty,
   apply,
   settle,
@@ -40,6 +41,7 @@ const kinds = {
   expense: "Расход",
   transfer: "Перевод",
   loan: "Платёж по кредиту",
+  editAccount: "Название и порядок",
   adjust: "Корректировка",
   goal: "Контрольная точка",
   account: "Новый счёт",
@@ -184,7 +186,11 @@ function account(a, i) {
 }
 const blank = (msg) => `<p class="empty">${msg}</p>`;
 const accounts = () =>
-  `<article><div class="head"><h2>Мои счета</h2>${btn("account", "＋", "square")}</div>${s.accounts.map(account).join("") || blank("Добавьте первый счёт и укажите начальный остаток.")}${btn("account", "＋ Добавить счёт", "link")}</article>`;
+  `<article><div class="head"><h2>Мои счета</h2>${btn("account", "＋", "square")}</div>${
+    accountOrder(s)
+      .map((i) => account(s.accounts[i], i))
+      .join("") || blank("Добавьте первый счёт и укажите начальный остаток.")
+  }${btn("account", "＋ Добавить счёт", "link")}</article>`;
 function history(all) {
   const events = s.events.slice().reverse();
   return `<article><div class="head"><h2>${all ? "Все операции" : "Последние операции"}</h2>${all ? "" : btn("page", "Все →", "link", 2)}</div>${
@@ -284,7 +290,7 @@ function render() {
   });
   main.innerHTML = `${demo ? "<p>Демонстрационные данные · изменения временные</p>" : ""}<div class="title"><div><small>${fmt(t, { weekday: "long", day: "numeric", month: "long" })}</small><h1>${page ? pages[page] : "Обзор финансов"}</h1></div><div class="actions">${s.accounts.length ? btn("expense", "− Расход", "primary") + btn("income", "＋ Доход") + btn("transfer", "⇄ Перевод") : btn("account", "＋ Новый счёт", "primary")}</div></div>
  ${due && page !== 3 ? btn("page", "Есть планы к подтверждению →", "notice", 3) : ""}
- <div class="grid"><div>${[() => '<article id="chart"></article>' + history(false), accounts, () => history(true), plans][page]()}</div><aside>${page === 0 ? accounts() : ""}${page === 3 ? btn("expense", "＋ Регулярный расход", "primary", "regular") : weekly()}${goals()}</aside></div>`;
+ <div class="grid"><div>${[() => '<article id="chart"></article>' + history(false), accounts, () => history(true), plans][page]()}</div><aside>${page === 0 ? accounts() : ""}${page === 3 ? btn("income", "＋ Регулярный доход", "primary", "regular") + " " + btn("expense", "＋ Регулярный расход", "primary", "regular") : weekly()}${goals()}</aside></div>`;
   if (!page) chart();
 }
 
@@ -397,11 +403,12 @@ function show(title, html) {
 }
 function form(k, id) {
   const a = s.accounts[id],
-    choices = s.accounts.map((b, i) => [i, b.label + " · " + rub(b.balance)]);
-  const normal = Math.max(
-    0,
-    s.accounts.findIndex((b) => b.type === "plain"),
-  );
+    order = accountOrder(s),
+    choices = order.map((i) => [
+      i,
+      s.accounts[i].label + " · " + rub(s.accounts[i].balance),
+    ]);
+  const normal = order.find((i) => s.accounts[i].type === "plain") ?? order[0];
   const date = input(
     "date",
     "Дата",
@@ -504,7 +511,20 @@ function form(k, id) {
           'min="' + add(t, 1) + '"',
         ) + funding
       }</div></div>`;
-  else if (k === "reschedule") {
+  else if (k === "editAccount") {
+    html =
+      input("label", "Название счёта", "text", esc(a.label), 'maxlength="60"') +
+      select(
+        "position",
+        "Место в списке",
+        order.map((_, i) => [
+          i + 1,
+          i === 0 ? "1 · В самом верху" : String(i + 1),
+        ]),
+        order.indexOf(Number(id)) + 1,
+      ) +
+      "<small>Порядок применяется на главной, в списке счетов и в формах операций. Первым обычным счётом будут оплачиваться расходы по умолчанию.</small>";
+  } else if (k === "reschedule") {
     const scopes = [
       ["once", "Только ближайшая выплата"],
       ["monthly", "Ближайшая и далее в это число"],
@@ -524,7 +544,13 @@ function form(k, id) {
     html =
       amount +
       select("id", k === "transfer" ? "Откуда" : "Счёт", choices, normal);
-    if (k === "transfer") html += select("to", "Куда", choices, normal ? 0 : 1);
+    if (k === "transfer")
+      html += select(
+        "to",
+        "Куда",
+        choices,
+        order.find((i) => i !== normal),
+      );
     else {
       html +=
         (k === "loan"
@@ -541,7 +567,7 @@ function form(k, id) {
               .map((c) => `<option value="${esc(c)}"></option>`)
               .join("") +
             "</datalist>") + date;
-      if (k === "expense")
+      if (k === "expense" || k === "income")
         html +=
           select(
             "repeat",
@@ -551,7 +577,7 @@ function form(k, id) {
               ["week", "По дням недели"],
               ["month", "По числам месяца"],
             ],
-            id === "regular" ? "week" : "no",
+            id === "regular" ? (k === "income" ? "month" : "week") : "no",
           ) +
           ["week", "month"]
             .map(
@@ -594,7 +620,7 @@ document.onsubmit = (e) => {
   x.kind = f.dataset.kind;
   x.id = Number(x.id ?? f.dataset.id);
   x.amount = Math.round(+x.amount * 100);
-  for (const key of ["rate", "interval", "to", "days", "payDay"])
+  for (const key of ["rate", "interval", "to", "days", "payDay", "position"])
     if (key in x) x[key] = Number(x[key]);
   x.repeat ||= "no";
   if (x.repeat !== "no") x.days = data.getAll("check").map(Number);
@@ -633,11 +659,11 @@ document.onclick = (e) => {
       a.label,
       `<h1>${rub(a.balance)}</h1><p>${a.type === "plain" ? "Обычный счёт" : a.rate + "% годовых · выплата " + (a.period === "daily" ? "ежедневно" : (a.payDay ?? 1) + "-го числа · " + (payoutBasis(a) === "full" ? "1/12 годовой ставки" : payoutBasis(a) === "cycle" ? "полный период по дням" : "по дням")) + (payment ? "<br>Ближайшая выплата при текущем остатке<br>" + full(payment.date) + " · <strong>" + rub(payment.value) + "</strong>" + periodInfo : "<br>Вклад завершён")}</p>
  ${a.end ? `<p>Снятие с ${full(a.end)}. ${a.rule === "none" ? "Без пополнения" : "Пополнение " + (a.rule === "once" ? "раз в месяц" : a.rule === "days" ? "первые " + a.days + " дн." : "без ограничений") + ". " + restriction(a, t)}</p>` : ""}
- ${payment && a.period === "month" ? btn("reschedule", "Изменить дату выплаты", "primary", i) + " " + btn("schedule", "Условия выплаты", "", i) : ""} ${btn("adjust", "Скорректировать", a.period === "month" ? "" : "primary", i)} ${a.rate != null ? btn("rate", "Изменить ставку", "", i) : ""}`,
+ ${btn("editAccount", "Название и порядок", "", i)} ${payment && a.period === "month" ? btn("reschedule", "Изменить дату выплаты", "primary", i) + " " + btn("schedule", "Условия выплаты", "", i) : ""} ${btn("adjust", "Скорректировать", a.period === "month" ? "" : "primary", i)} ${a.rate != null ? btn("rate", "Изменить ставку", "", i) : ""}`,
     );
   }
   if (k in kinds) {
-    if (!s.accounts.length && ["expense", "loan"].includes(k))
+    if (!s.accounts.length && ["income", "expense", "loan"].includes(k))
       return toast("Сначала добавьте счёт");
     if (k === "transfer" && s.accounts.length < 2)
       return toast("Добавьте второй счёт");

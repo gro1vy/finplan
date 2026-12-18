@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   empty,
+  accountOrder,
   nextPayment,
   settle,
   apply,
@@ -253,4 +254,83 @@ test("Изменить число на 31-е, отменить разовый п
   apply(s, { ...change, scope: "reset" }, change.date);
   assert.equal(nextPayment(s.accounts[0], change.date).date, "2026-02-28");
   assert.deepEqual(s.events, history);
+});
+test("Переименование и перемещение сохраняют историю, планы и привязки", () => {
+  const s = setup();
+  apply(s, { kind: "transfer", id: 1, to: 0, amount: 500 }, t);
+  apply(
+    s,
+    {
+      kind: "income",
+      id: 1,
+      label: "Зарплата",
+      amount: 600,
+      date: add(t, 1),
+      repeat: "no",
+    },
+    t,
+  );
+  const snapshot = structuredClone([s.events, s.plans, total(s)]);
+  const edit = { kind: "editAccount", id: 1, label: " Основной ", position: 1 };
+  assert.deepEqual(accountOrder(s), [0, 1]);
+  apply(s, edit, t);
+  assert.equal(s.accounts[1].label, "Основной");
+  assert.deepEqual(accountOrder(s), [1, 0]);
+  assert.deepEqual([s.events, s.plans, total(s)], snapshot);
+  for (const x of [
+    { label: "Вклад" },
+    { label: " " },
+    { position: 0 },
+    { position: 3 },
+  ])
+    assert.throws(() => apply(s, { ...edit, ...x }, t));
+  apply(s, { kind: "account", type: "plain", amount: 0, label: "Запас" }, t);
+  assert.deepEqual(accountOrder(s), [1, 0, 2]);
+  apply(s, { ...edit, position: 3 }, t);
+  assert.deepEqual(accountOrder(s), [0, 2, 1]);
+});
+test("Доход дважды в месяц без недельного интервала, подтверждение и пропуск", () => {
+  const s = setup({ rate: 0 }),
+    date = "2026-02-05";
+  apply(
+    s,
+    {
+      kind: "income",
+      id: 1,
+      label: "Зарплата",
+      amount: 500,
+      date,
+      repeat: "month",
+      days: [5, 20],
+    },
+    t,
+  );
+  assert.equal(forecast(s, t, "2026-02-20")["2026-02-20"], 111000);
+  assert.equal(total(s), 110000);
+  apply(s, { kind: "confirm", index: 0, date }, date);
+  assert.equal(s.accounts[1].balance, 10500);
+  assert.equal(s.events.at(-1).kind, "income");
+  assert.throws(() => apply(s, { kind: "confirm", index: 0, date }, date));
+  apply(s, { kind: "skip", index: 0, date: "2026-02-20" }, date);
+  assert.equal(forecast(s, date, "2026-02-20")["2026-02-20"], 110500);
+});
+test("Доход через неделю и остановка серии", () => {
+  const s = setup({ rate: 0 });
+  apply(
+    s,
+    {
+      kind: "income",
+      id: 1,
+      label: "Подработка",
+      amount: 700,
+      date: t,
+      repeat: "week",
+      days: [5],
+      interval: 2,
+    },
+    t,
+  );
+  assert.equal(forecast(s, t, add(t, 14))[add(t, 14)], 111400);
+  apply(s, { kind: "stop", index: 0 }, t);
+  assert.equal(forecast(s, t, add(t, 14))[add(t, 14)], 110000);
 });
