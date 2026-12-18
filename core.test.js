@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   empty,
   accountOrder,
+  monthRows,
+  nextOccurrence,
   nextPayment,
   settle,
   apply,
@@ -333,4 +335,52 @@ test("Доход через неделю и остановка серии", () =
   assert.equal(forecast(s, t, add(t, 14))[add(t, 14)], 111400);
   apply(s, { kind: "stop", index: 0 }, t);
   assert.equal(forecast(s, t, add(t, 14))[add(t, 14)], 110000);
+});
+test("Календарь без лимита повторений, дата окончания включительно", () => {
+  const s = setup({ rate: 0 });
+  const x = {
+    kind: "income",
+    id: 1,
+    label: "Смена",
+    amount: 100,
+    date: "2026-02-01",
+    repeat: "week",
+    interval: 1,
+    days: [1, 2, 3, 4, 5, 6, 7],
+    until: "2026-05-10",
+  };
+  apply(s, x, t);
+  assert.equal(monthRows(s.plans, "2026-03-01").length, 31);
+  assert.equal(monthRows(s.plans, "2026-05-01").length, 10);
+  assert.equal(nextOccurrence(s.plans[0], "2026-05-11"), null);
+  assert.equal(forecast(s, t, "2026-06-01")["2026-06-01"], 119900);
+  assert.throws(() => apply(s, { ...x, until: t }, t));
+});
+test("Изменения серии сохраняют пропуски, подтверждения и старые задолженности", () => {
+  const s = setup({ rate: 0 });
+  const x = {
+    kind: "expense",
+    id: 1,
+    label: "Спорт",
+    amount: 100,
+    date: t,
+    repeat: "month",
+    days: [1, 2, 3, 4, 30],
+  };
+  apply(s, x, t);
+  const now = "2026-02-01";
+  apply(s, { kind: "confirm", index: 0, date: now }, now);
+  apply(s, { kind: "skip", index: 0, date: "2026-02-02" }, now);
+  const edit = { ...x, editIndex: 0, id: 0, amount: 250, until: "2026-02-03" };
+  assert.throws(() => apply(s, { ...edit, until: t }, now));
+  assert.equal(s.plans[0].stop, undefined);
+  apply(s, edit, now);
+  assert.equal(s.events.at(-1).value, -100);
+  assert.equal(monthRows(s.plans, "2026-01-01")[0].p.id, 1);
+  assert.deepEqual(
+    monthRows(s.plans, now).map((r) => [r.d, r.p.amount]),
+    [["2026-02-03", 250]],
+  );
+  assert.equal(forecast(s, now, "2026-03-01")["2026-03-01"], 109650);
+  assert.throws(() => apply(s, edit, now));
 });

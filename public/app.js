@@ -7,7 +7,8 @@ import {
   monday,
   total,
   forecast,
-  occurs,
+  nextOccurrence,
+  monthRows,
   restriction,
   payoutBasis,
   cycleStart,
@@ -245,52 +246,76 @@ function goals() {
   });
   return `<article><div class="head"><h2>Контрольные точки</h2>${btn("goal", "＋", "square")}</div>${list.join("") || blank("Задайте дату и желаемый остаток, чтобы рассчитать бюджет на день.")}</article>`;
 }
+let planMonth, selectedDay;
+const daysShort = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+function signed(p) {
+  return `<strong class="${p.kind === "income" ? "green" : ""}">${p.kind === "income" ? "+" : "−"}${rub(p.amount)}</strong>`;
+}
+function seriesCard(p, i) {
+  if (p.stop || p.repeat === "no" || p.until < t) return "";
+  const next = nextOccurrence(p, t);
+  const schedule =
+    p.repeat === "month"
+      ? "Ежемесячно · " + p.days.join(", ")
+      : (p.interval === 2 ? "Раз в две недели" : "Каждую неделю") +
+        " · " +
+        p.days.map((n) => daysShort[n - 1]).join(", ");
+  return `<section class="series"><div class="row"><span>${esc(p.label)}<small>${esc(s.accounts[p.id].label)} · ${schedule}</small></span>${signed(p)}</div>
+ <small>${next ? "Ближайшая · " + full(next) : "Нет оставшихся дат"} · ${p.until ? "по " + full(p.until) : "Бессрочно"}</small>
+ <div>${btn("editSeries", "Изменить", "link", i)}${btn("stop", "Остановить", "link", i)}</div></section>`;
+}
+function calendarEntry({ d, p, i }) {
+  return `<section><div class="row"><span>${p.kind === "loan" ? "Кредит · " : ""}${esc(p.label)}<small>${full(d)} · ${esc(s.accounts[p.id].label)}${p.repeat === "no" ? "" : " · регулярно"}</small></span>${signed(p)}</div>
+ ${d <= t ? btn("confirm", "Провести сегодня", "primary", i + "," + d) : ""}${btn("skip", "Пропустить", "link", i + "," + d)}</section>`;
+}
 function plans() {
-  const rows = [];
-  s.plans.forEach((p, i) => {
-    if (p.stop) return;
-    const push = (d) => rows.push({ d, i, p });
-    if (p.repeat === "no") {
-      if (occurs(p, p.date)) push(p.date);
-    } else
-      for (
-        let d = p.date, n = 0;
-        d <= add(t > p.date ? t : p.date, 70) && n < 4;
-        d = add(d, 1)
-      )
-        if (occurs(p, d)) {
-          push(d);
-          if (d > t) n++;
-        }
-  });
-  return `<article><div class="head"><h2>По расписанию</h2>${btn("loan", "＋ Кредит", "link")}</div>
- <p>Планы учитываются в прогнозе. Подтвердите оплату или поступление в день операции. Просроченные планы не входят в прогноз.</p>
- ${
-   rows
-     .sort((a, b) => a.d.localeCompare(b.d))
-     .map(
-       ({
-         d,
-         p,
-         i,
-       }) => `<section><div class="row"><span>${p.kind === "loan" ? "Кредит · " : ""}${esc(p.label)}<small>${full(d)} · ${esc(s.accounts[p.id].label)} ${p.repeat === "no" ? "" : "· регулярно"}</small></span><strong>${p.kind === "income" ? "+" : "−"}${rub(p.amount)}</strong></div>
- ${d <= t ? btn("confirm", "Провести сегодня", "primary", i + "," + d) : ""}${btn("skip", "Пропустить", "link", i + "," + d)}${p.repeat === "no" ? "" : btn("stop", "Остановить серию", "link", i)}</section>`,
-     )
-     .join("") ||
-   blank("Запланируйте доход, расход или отдельный платёж по кредиту.")
- }</article>`;
+  const first = planMonth ?? t.slice(0, 8) + "01";
+  const rows = monthRows(s.plans, first);
+  const shown = selectedDay ? rows.filter((r) => r.d === selectedDay) : rows;
+  const cells = daysShort.map((d) => `<small>${d}</small>`);
+  cells.push("<span></span>".repeat(weekday(first) - 1));
+  for (let d = first; d.slice(0, 7) === first.slice(0, 7); d = add(d, 1)) {
+    const items = rows.filter((r) => r.d === d);
+    const dots =
+      (items.some((r) => r.p.kind === "income") ? '<i class="in"></i>' : "") +
+      (items.some((r) => r.p.kind !== "income") ? '<i class="out"></i>' : "");
+    cells.push(
+      btn(
+        "pickDay",
+        +d.slice(-2) + "<span>" + dots + "</span>",
+        d === selectedDay ? "picked" : d === t ? "now" : "",
+        d,
+      ),
+    );
+  }
+  const earlier = s.plans
+    .map((p, i) => ({ p, i, d: nextOccurrence(p, p.date) }))
+    .filter((r) => r.d && r.d < first && r.d < t)
+    .sort((a, b) => a.d.localeCompare(b.d));
+  const series = s.plans.map(seriesCard).join("");
+  return `<article><div class="head"><h2>Регулярные операции</h2></div>
+ <div class="seriesActions">${btn("income", "＋ Доход", "primary", "regular")}${btn("expense", "＋ Расход", "", "regular")}</div>
+ ${series || blank("Добавьте доход или расход с повторением.")}</article>
+ <article id="calendar"><div class="head"><h2>Календарь операций</h2>${btn("loan", "＋ Кредит", "link")}</div>
+ <div class="head monthNav">${btn("shiftMonth", "‹", "square", -1)}<b>${fmt(first, { month: "long", year: "numeric" })}</b>${btn("shiftMonth", "›", "square", 1)}</div>
+ <div class="monthGrid">${cells.join("")}</div>
+ <div class="head"><small><i class="in"></i> Доходы　<i class="out"></i> Расходы</small>${btn("shiftMonth", "Текущий месяц", "link", 0)}</div>
+ ${earlier.length ? btn("earlier", "К просроченным · " + full(earlier[0].d), "notice", earlier[0].d) : ""}
+ <p>Планы попадают в баланс после подтверждения. Проведённые операции доступны в истории.</p>
+ ${selectedDay ? btn("pickDay", "Показать весь месяц", "link") : ""}
+ ${shown.map(calendarEntry).join("") || blank("Нет планов " + (selectedDay ? "на " + full(selectedDay) : "на этот месяц"))}</article>`;
 }
 function render() {
   $("nav").innerHTML = pages
     .map((p, i) => btn("page", p, i === page ? "active" : "", i))
     .join("");
   const due = s.plans.some((p) => {
-    if (p.stop) return false;
-    for (let d = p.date; d <= t; d = add(d, 1)) if (occurs(p, d)) return true;
+    const d = nextOccurrence(p, p.date);
+    return d && d <= t;
   });
   main.innerHTML = `${demo ? "<p>Демонстрационные данные · изменения временные</p>" : ""}<div class="title"><div><small>${fmt(t, { weekday: "long", day: "numeric", month: "long" })}</small><h1>${page ? pages[page] : "Обзор финансов"}</h1></div><div class="actions">${s.accounts.length ? btn("expense", "− Расход", "primary") + btn("income", "＋ Доход") + btn("transfer", "⇄ Перевод") : btn("account", "＋ Новый счёт", "primary")}</div></div>
  ${due && page !== 3 ? btn("page", "Есть планы к подтверждению →", "notice", 3) : ""}
- <div class="grid"><div>${[() => '<article id="chart"></article>' + history(false), accounts, () => history(true), plans][page]()}</div><aside>${page === 0 ? accounts() : ""}${page === 3 ? btn("income", "＋ Регулярный доход", "primary", "regular") + " " + btn("expense", "＋ Регулярный расход", "primary", "regular") : weekly()}${goals()}</aside></div>`;
+ <div class="grid"><div>${[() => '<article id="chart"></article>' + history(false), accounts, () => history(true), plans][page]()}</div><aside>${page === 0 ? accounts() : ""}${page === 3 ? "" : weekly()}${goals()}</aside></div>`;
   if (!page) chart();
 }
 
@@ -401,7 +426,8 @@ function show(title, html) {
     html;
   modal.showModal();
 }
-function form(k, id) {
+function form(k, id, editIndex) {
+  const editing = s.plans[editIndex];
   const a = s.accounts[id],
     order = accountOrder(s),
     choices = order.map((i) => [
@@ -573,7 +599,7 @@ function form(k, id) {
             "repeat",
             "Повторение",
             [
-              ["no", "Без повтора"],
+              ...(editing ? [] : [["no", "Без повтора"]]),
               ["week", "По дням недели"],
               ["month", "По числам месяца"],
             ],
@@ -591,16 +617,32 @@ function form(k, id) {
                       ])
                 }<div class="checks">${Array.from({ length: i ? 31 : 7 }, (_, j) => `<label><input type="checkbox" name="check" value="${j + 1}">${i ? j + 1 : "Пн Вт Ср Чт Пт Сб Вс".split(" ")[j]}</label>`).join("")}</div></div>`,
             )
-            .join("");
+            .join("") +
+          '<div data-if="repeat week month"><label>Дата окончания включительно<input type="date" name="until" min="' +
+          t +
+          '"></label><small>Оставьте пустой для бессрочного повтора. Если в месяце нет выбранного числа, оно пропускается.</small></div>';
       html +=
         "<p>Будущие даты, повторения и кредитные платежи появятся в планах. Подтверждайте их вручную.</p>";
     }
   }
   show(
-    kinds[k],
+    editing ? "Изменить серию · " + kinds[k] : kinds[k],
     `<form data-kind="${k}" data-id="${id}">${html}<button class="primary">Сохранить</button></form>`,
   );
   const f = $("dialog form");
+  if (editing) {
+    f.dataset.editIndex = editIndex;
+    for (const key of ["id", "label", "repeat", "date", "until", "interval"])
+      if (editing[key] != null) f.elements[key].value = editing[key];
+    f.elements.amount.value = editing.amount / 100;
+    f.elements.date.min = editing.date < t ? editing.date : t;
+    for (const box of f.querySelectorAll(
+      '[data-if="repeat ' + editing.repeat + '"] input[type=checkbox]',
+    ))
+      box.checked = editing.days.includes(+box.value);
+    f.querySelector("p").textContent =
+      "Изменения действуют с сегодняшнего дня. Проведённые операции и прошлые даты сохранятся.";
+  }
   f.onchange = () => {
     for (const box of f.querySelectorAll("[data-if]")) {
       const [key, ...values] = box.dataset.if.split(" ");
@@ -618,6 +660,8 @@ document.onsubmit = (e) => {
     x = Object.fromEntries(data);
   if (f.id === "login") return sync({ key: x.key.trim() });
   x.kind = f.dataset.kind;
+  if (f.dataset.editIndex !== undefined)
+    x.editIndex = Number(f.dataset.editIndex);
   x.id = Number(x.id ?? f.dataset.id);
   x.amount = Math.round(+x.amount * 100);
   for (const key of ["rate", "interval", "to", "days", "payDay", "position"])
@@ -641,7 +685,22 @@ document.onclick = (e) => {
   }
   if (k === "close") return modal.close();
   if (!s) return;
+  if (k === "editSeries") return form(s.plans[i].kind, "regular", i);
+  if (["shiftMonth", "pickDay", "earlier"].includes(k)) {
+    if (k === "pickDay") selectedDay = selectedDay === id ? null : id;
+    else {
+      selectedDay = null;
+      const d = day(planMonth ?? t.slice(0, 8) + "01");
+      if (k === "shiftMonth") d.setUTCMonth(d.getUTCMonth() + i);
+      planMonth = k === "earlier" ? id.slice(0, 8) + "01" : i ? iso(d) : null;
+    }
+    const offset = $("#calendar").getBoundingClientRect().top;
+    render();
+    window.scrollBy(0, $("#calendar").getBoundingClientRect().top - offset);
+    return;
+  }
   if (k === "page") {
+    planMonth = selectedDay = null;
     page = i;
     render();
     return window.scrollTo(0, 0);

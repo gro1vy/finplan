@@ -131,7 +131,14 @@ export function settle(s, today) {
   s.cursor = today;
 }
 export function occurs(p, d) {
-  if (d < p.date || (p.stop && d >= p.stop) || p.done.includes(d)) return false;
+  if (
+    d < p.date ||
+    d < p.effective ||
+    d > p.until ||
+    (p.stop && d >= p.stop) ||
+    p.done.includes(d)
+  )
+    return false;
   if (p.repeat === "week")
     return (
       p.days.includes(weekday(d)) &&
@@ -139,6 +146,25 @@ export function occurs(p, d) {
     );
   if (p.repeat === "month") return p.days.includes(+d.slice(-2));
   return d === p.date;
+}
+export function nextOccurrence(p, from) {
+  let d = [from, p.date, p.effective ?? ""].sort().at(-1);
+  if (p.repeat === "no") return occurs(p, d) ? d : null;
+  // Each validated schedule has at least one valid day per two months.
+  while (!(p.stop && d >= p.stop) && !(p.until && d > p.until)) {
+    if (occurs(p, d)) return d;
+    d = add(d, 1);
+  }
+  return null;
+}
+export function monthRows(plans, first) {
+  const rows = [];
+  for (let d = first; d.slice(0, 7) === first.slice(0, 7); d = add(d, 1)) {
+    plans.forEach((p, i) => {
+      if (occurs(p, d)) rows.push({ p, i, d });
+    });
+  }
+  return rows;
 }
 export function apply(s, x, t) {
   const {
@@ -318,7 +344,23 @@ export function apply(s, x, t) {
   }
   check(["expense", "income", "loan"].includes(kind));
   valid(date);
-  check(date >= t);
+  const editing = x.editIndex !== undefined;
+  const previous = editing ? s.plans[x.editIndex] : null;
+  if (editing) {
+    check(
+      Number.isInteger(x.editIndex) &&
+        previous &&
+        !previous.stop &&
+        previous.kind === kind &&
+        ["week", "month"].includes(previous.repeat) &&
+        ["week", "month"].includes(repeat),
+      "Серия недоступна",
+    );
+  }
+  check(
+    date >= t || date === previous?.date,
+    "Новая дата начала должна быть сегодня или позже",
+  );
   const label = name(x.label);
   if (date > t || kind === "loan" || (repeat && repeat !== "no")) {
     check(["week", "month", "no"].includes(repeat));
@@ -337,7 +379,7 @@ export function apply(s, x, t) {
       );
       if (repeat === "week") check([1, 2].includes(interval));
     }
-    s.plans.push({
+    const plan = {
       kind,
       id,
       date,
@@ -346,8 +388,28 @@ export function apply(s, x, t) {
       repeat,
       days,
       interval,
-      done: [],
-    });
+      done: previous ? previous.done.filter((d) => d >= t) : [],
+    };
+    if (repeat !== "no") {
+      if (x.until) {
+        valid(x.until);
+        check(
+          x.until >= date && x.until >= t,
+          "Проверьте дату окончания серии",
+        );
+        plan.until = x.until;
+      }
+      if (previous) plan.effective = t;
+      check(
+        nextOccurrence({ ...plan, done: [] }, t),
+        "В выбранном периоде нет повторений",
+      );
+    }
+    // Preserve earlier unconfirmed dates with their original amounts and accounts.
+    if (previous) {
+      previous.stop = t;
+    }
+    s.plans.push(plan);
     return;
   }
   const out = kind === "expense",
