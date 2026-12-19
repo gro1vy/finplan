@@ -7,6 +7,10 @@ import {
   monday,
   total,
   forecast,
+  halfYear,
+  freeExpenses,
+  weekLimit,
+  cashCalendar,
   nextOccurrence,
   monthRows,
   restriction,
@@ -192,14 +196,63 @@ const accounts = () =>
       .map((i) => account(s.accounts[i], i))
       .join("") || blank("Добавьте первый счёт и укажите начальный остаток.")
   }${btn("account", "＋ Добавить счёт", "link")}</article>`;
+let opsMonth, report;
+function breakdown(items) {
+  return items
+    .map(
+      ({ label, value, planned }) =>
+        `<div class="breakdown"><span>${planned ? "План · " : ""}${esc(label)}</span><b>${value > 0 ? "+" : ""}${rub(value)}</b></div>`,
+    )
+    .join("");
+}
+function cashTotals(r) {
+  return `<div class="cashTotals"><small></small><small>План</small><small>Факт</small>
+ <span>Доходы</span><b class="green">${rub(r.planIn)}</b><b class="green">${rub(r.income)}</b>
+ <span>Расходы</span><b>${rub(r.planOut + r.limit)}</b><b>${rub(r.expense)}</b>
+ <small>В т. ч. лимит</small><small>${rub(r.limit)}</small><small></small></div>`;
+}
+function compactCash(n, sign) {
+  if (!n) return "";
+  const display = (n / 100)
+    .toLocaleString("ru", { notation: "compact", maximumSignificantDigits: 2 })
+    .replace(/\s/g, "")
+    .replace("тыс.", "к")
+    .replace("млн", "М");
+  return `<em>${sign}${rub(n)}</em><em>${sign}${display}</em>`;
+}
+function operations() {
+  const first = opsMonth ?? t.slice(0, 8) + "01";
+  report = cashCalendar(s, first);
+  const labels = daysShort.map((d) => `<small>${d}</small>`).join("");
+  return `<article id="cash"><div class="head"><h2>Доходы и расходы</h2>
+ <div class="monthNav">${btn("opsShift", "‹", "square", -1)} <b>${fmt(first, { month: "long", year: "numeric" })}</b> ${btn("opsShift", "›", "square", 1)} ${btn("opsShift", "Сегодня", "link", 0)}</div></div>
+ <div class="cashWeek cashHead"><small>Итоги недели</small><div class="cashDays">${labels}</div></div>
+ ${report.weeks
+   .map(
+     (
+       r,
+     ) => `<div class="cashWeek"><div><small>${fmt(r.days[0].d)} — ${fmt(r.days.at(-1).d)}</small>${cashTotals(r)}</div>
+ <div class="cashDays">${labels}${r.days.map(({ d, income, expense, planIn, planOut }) => `<button data-a="cashDay" data-id="${d}" style="grid-column:${weekday(d)}" class="${d === t ? "current" : ""}"><b>${+d.slice(-2)}</b>${planIn || planOut ? '<i title="Есть план"></i>' : ""}<span class="green">${compactCash(income, "+")}</span><span>${compactCash(expense, "−")}</span></button>`).join("")}</div></div>`,
+   )
+   .join("")}
+ <div class="cashFooter"><div><h2>Итого за месяц</h2><p>Запланированные траты ${rub(report.sum.planOut)} + лимиты ${rub(report.sum.limit)}</p></div>${cashTotals(report.sum)}</div>
+ <small>В ячейках — факт, точка обозначает план. Нажмите на дату для подробностей. На границах месяца лимит делится по дням. В доходах учтены зачисленные проценты. Переводы и корректировки исключены.</small></article>`;
+}
+function eventMark(e, index, all) {
+  if (!["expense", "income"].includes(e.kind)) return "";
+  const label = e.inferred ? "По плану?" : e.planned ? "По плану" : "Вне плана";
+  if (!all || e.planIndex != null) return e.planned ? " · " + label : "";
+  return " " + btn("classify", label, "tag", index);
+}
+
 function history(all) {
   const events = s.events.slice().reverse();
   return `<article><div class="head"><h2>${all ? "Все операции" : "Последние операции"}</h2>${all ? "" : btn("page", "Все →", "link", 2)}</div>${
     events
       .slice(0, all ? undefined : 5)
       .map(
-        (e) =>
-          `<div class="row"><i class="tile ${e.kind === "transfer" ? "c2" : e.value > 0 ? "c0" : "c1"}">${e.kind === "transfer" ? "⇄" : e.value > 0 ? "↙" : "↗"}</i><span>${esc(e.label)}<small>${esc(s.accounts[e.id].label)}${e.to != null ? " → " + esc(s.accounts[e.to].label) : ""} · ${full(e.d)}</small></span><strong class="${e.value > 0 ? "green" : ""}">${e.kind === "transfer" ? rub(-e.value) : (e.value > 0 ? "+" : "") + rub(e.value)}</strong></div>`,
+        (e, j) =>
+          `<div class="row"><i class="tile ${e.kind === "transfer" ? "c2" : e.value > 0 ? "c0" : "c1"}">${e.kind === "transfer" ? "⇄" : e.value > 0 ? "↙" : "↗"}</i><span>${esc(e.label)}<small>${esc(s.accounts[e.id].label)}${e.to != null ? " → " + esc(s.accounts[e.to].label) : ""} · ${full(e.d)}${eventMark(e, events.length - 1 - j, all)}</small></span><strong class="${e.value > 0 ? "green" : ""}">${e.kind === "transfer" ? rub(-e.value) : (e.value > 0 ? "+" : "") + rub(e.value)}</strong></div>`,
       )
       .join("") || blank("Здесь появятся проведённые операции.")
   }</article>`;
@@ -207,19 +260,14 @@ function history(all) {
 function weekly() {
   const d = add(monday(t), week * 7),
     end = add(d, 6);
-  const values = Array.from({ length: 7 }, (_, i) =>
-    s.events.reduce(
-      (v, e) => v - (e.kind === "expense" && e.d === add(d, i) ? e.value : 0),
-      0,
-    ),
-  );
+  const values = freeExpenses(s, d);
   const spent = values.reduce((a, b) => a + b),
-    limit = s.limit;
-  return `<article><div class="head"><h2>Расходы за неделю</h2>${btn("limit", limit ? "Изменить" : "Лимит", "link")}</div>
+    limit = weekLimit(s, d);
+  return `<article><div class="head"><h2>Вне плана за неделю</h2>${week === 0 ? btn("limit", limit ? "Изменить" : "Лимит", "link") : ""}</div>
  <div class="head"><small>${fmt(d)} — ${fmt(end)}</small><div>${btn("back", "‹", "square")}${week < 0 ? btn("next", "›", "square") : ""}</div></div>
  <h2>${rub(spent)} <small>из ${limit ? rub(limit) : "∞"}</small></h2>
  <div class="meter"><div style="width:${limit ? Math.min(100, (spent / limit) * 100) : 0}%;background:${limit && spent > limit ? "#e77e54" : "#237865"}"></div></div>
- <small>${limit ? (spent > limit ? "Превышение на " : "Осталось ") + rub(Math.abs(limit - spent)) : "Установите лимит на неделю"}</small>
+ <small>${limit ? (spent > limit ? "Превышение на " : "Осталось ") + rub(Math.abs(limit - spent)) : "Установите лимит на свободные траты"}</small>
  <div class="bars">${values.map((v, i) => `<div title="${rub(v)}"><div style="height:${(v / Math.max(1, ...values)) * 56 + 3}px"></div>${"Пн Вт Ср Чт Пт Сб Вс".split(" ")[i]}</div>`).join("")}</div></article>`;
 }
 function goals() {
@@ -315,7 +363,7 @@ function render() {
   });
   main.innerHTML = `${demo ? "<p>Демонстрационные данные · изменения временные</p>" : ""}<div class="title"><div><small>${fmt(t, { weekday: "long", day: "numeric", month: "long" })}</small><h1>${page ? pages[page] : "Обзор финансов"}</h1></div><div class="actions">${s.accounts.length ? btn("expense", "− Расход", "primary") + btn("income", "＋ Доход") + btn("transfer", "⇄ Перевод") : btn("account", "＋ Новый счёт", "primary")}</div></div>
  ${due && page !== 3 ? btn("page", "Есть планы к подтверждению →", "notice", 3) : ""}
- <div class="grid"><div>${[() => '<article id="chart"></article>' + history(false), accounts, () => history(true), plans][page]()}</div><aside>${page === 0 ? accounts() : ""}${page === 3 ? "" : weekly()}${goals()}</aside></div>`;
+ ${page === 2 ? operations() : ""}<div class="grid"><div>${[() => '<article id="chart"></article>' + history(false), accounts, () => history(true), plans][page]()}</div><aside>${page === 0 ? accounts() : ""}${page === 3 ? "" : weekly()}${goals()}</aside></div>`;
   if (!page) chart();
 }
 
@@ -331,10 +379,29 @@ function zoom(n) {
   unit = count > 180 ? 2 : count > 45 ? 1 : 0;
   move(Math.round((old - count) / 2));
 }
-function chart() {
+let chartCache,
+  fitRange = false;
+function chart(sliding = false) {
   const el = $("#chart"),
     end = add(start, count - 1),
-    data = forecast(s, t, end);
+    horizon = halfYear(t);
+  const through = end > horizon ? end : horizon;
+  if (chartCache?.book !== s || chartCache.end < through) {
+    const details = {},
+      data = forecast(s, t, through, details);
+    const fixed = Object.entries(data)
+      .filter(([d]) => d >= t && d <= horizon)
+      .map(([, v]) => v);
+    chartCache = {
+      book: s,
+      end: through,
+      data,
+      details,
+      lo: Math.min(0, ...fixed),
+      hi: Math.max(0, ...fixed),
+    };
+  }
+  const { data, details } = chartCache;
   const w =
       el.clientWidth - parseFloat(getComputedStyle(el).paddingLeft) * 2 - 2,
     h = 218;
@@ -342,11 +409,17 @@ function chart() {
   let last = 0;
   for (const d in data) if (d < start) last = data[d];
   const values = dates.map((d) => (last = data[d] ?? last));
-  const lo = Math.min(...values),
-    hi = Math.max(...values),
-    pad = Math.max(100, (hi - lo) * 0.15, hi * 0.005);
+  const lo = fitRange ? Math.min(...values) : chartCache.lo,
+    hi = fitRange ? Math.max(...values) : chartCache.hi,
+    pad = Math.max(100, (hi - lo) * 0.05),
+    below = lo === 0 ? 0 : lo - pad,
+    above = hi + pad,
+    overflow = values.some((v) => v > above || v < below);
   const x = (i) => 54 + (i * (w - 70)) / (count - 1),
-    y = (v) => 15 + ((hi + pad - v) / (hi - lo + 2 * pad)) * (h - 35);
+    y = (v) =>
+      15 +
+      ((above - Math.max(below, Math.min(above, v))) / (above - below)) *
+        (h - 35);
   const now = diff(t, start),
     points = values.map((v, i) => x(i) + "," + y(v));
   const path = (a, b, future) =>
@@ -354,15 +427,35 @@ function chart() {
       ? ""
       : `<path fill="url(#${future ? "amber" : "mint"})" d="M${points.slice(a, b + 1).join(" L")} L${x(b)},${h - 14} H${x(a)}Z"/><polyline fill="none" stroke="${future ? "#d68c35" : "#19755f"}" stroke-width="2.8" stroke-linejoin="round" ${future ? 'stroke-dasharray="6 5"' : ""} points="${points.slice(a, b + 1).join(" ")}"/>`;
   let tick = -100;
-  el.innerHTML = `<div class="head"><div><small>Общий баланс</small><h1>${rub(total(s))}</h1></div><div class="switch">${["Дни", "Недели", "Месяцы"].map((l, i) => btn("unit", l, i === unit ? "on" : "", i)).join("")}</div></div>
+  if (!el.querySelector(".graphBody"))
+    el.innerHTML =
+      '<div class="graphBody"></div><input class="timeline" type="range" aria-label="Прокрутка графика по датам"><div class="axisInfo"></div>';
+  const slider = el.querySelector(".timeline");
+  if (!sliding) {
+    const offset = diff(start, t);
+    slider.min = Math.max(-3650, Math.min(-183, offset - 90));
+    slider.max = Math.min(3650, Math.max(diff(horizon, t), offset + 90));
+    slider.value = offset;
+  }
+  slider.oninput = () => {
+    start = add(t, +slider.value);
+    chart(true);
+  };
+  slider.onchange = () => chart();
+  el.querySelector(".axisInfo").innerHTML =
+    `<small>${fitRange ? "Шкала по видимым датам" : "Шкала до " + full(horizon)}${overflow ? " · Часть значений за шкалой" : ""}</small>${btn("fit", fitRange ? "За полгода" : "Вписать", "link")}`;
+  el.querySelector(".graphBody").innerHTML =
+    `<div class="head"><div><small>Общий баланс</small><h1>${rub(total(s))}</h1></div><div class="switch">${["Дни", "Недели", "Месяцы"].map((l, i) => btn("unit", l, i === unit ? "on" : "", i)).join("")}</div></div>
  <div class="head tools"><div>${btn("prev", "‹", "square")} ${fmt(start)} — ${full(end)} ${btn("forward", "›", "square")}</div><div>${btn("today", "Сегодня", "link")}${btn("minus", "−", "square")}${btn("plus", "＋", "square")}</div></div>
  <div class="plot"><svg width="100%" height="${h + 20}" viewBox="0 0 ${w} ${h + 20}">
  <defs>${["mint", "amber"].map((id, i) => `<linearGradient id="${id}" x2="0" y2="1"><stop stop-color="${i ? "#efb958" : "#47ad8c"}" stop-opacity=".29"/><stop offset="100%" stop-color="white" stop-opacity=".05"/></linearGradient>`).join("")}</defs>
  ${Array.from({ length: 5 }, (_, i) => {
-   const v = lo - pad + ((hi - lo + 2 * pad) * i) / 4;
+   const v = below + ((above - below) * i) / 4;
    return `<path d="M54 ${y(v)} H${w - 10}" stroke="#e6ebe7" stroke-dasharray="4 4"/><text x="0" y="${y(v) + 4}">${(v / 100).toLocaleString("ru", { notation: "compact", maximumFractionDigits: 1 }).replace("тыс.", "к")}</text>`;
  }).join("")}
  ${path(0, Math.min(now, count - 1), false) + path(Math.max(0, now), count - 1, true)}
+ ${unit === 0 ? dates.map((d, i) => (details[d]?.length ? `<circle cx="${x(i)}" cy="${y(values[i])}" r="3.3" fill="${d > t ? "#d68c35" : "#19755f"}" stroke="white"/>` : "")).join("") : ""}
+ <line class="hoverLine" visibility="hidden" y1="8" y2="${h - 14}" stroke="#60837b" stroke-dasharray="3 3"/>
  ${dates
    .map((d, i) => {
      if (
@@ -402,11 +495,34 @@ function chart() {
       ),
     );
     tip.hidden = false;
-    tip.textContent = full(dates[i]) + " · " + rub(values[i]);
+    const line = plot.querySelector(".hoverLine");
+    line.setAttribute("visibility", "visible");
+    line.setAttribute("x1", x(i));
+    line.setAttribute("x2", x(i));
+    tip.innerHTML =
+      "<b>" +
+      full(dates[i]) +
+      " · " +
+      rub(values[i]) +
+      "</b>" +
+      (unit === 0 ? breakdown(details[dates[i]] ?? []) : "");
     tip.style.left =
-      Math.max(0, Math.min(w - tip.offsetWidth, x(i) - 60)) + "px";
+      Math.max(
+        0,
+        Math.min(
+          w - tip.offsetWidth,
+          x(i) + tip.offsetWidth + 10 > w
+            ? x(i) - tip.offsetWidth - 10
+            : x(i) + 10,
+        ),
+      ) + "px";
   };
-  plot.onpointerleave = () => (tip.hidden = true);
+  plot.onpointerleave = (e) => {
+    if (e.pointerType === "mouse") {
+      tip.hidden = true;
+      plot.querySelector(".hoverLine").setAttribute("visibility", "hidden");
+    }
+  };
   plot.onwheel = (e) => {
     if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
       e.preventDefault();
@@ -565,7 +681,11 @@ function form(k, id, editIndex) {
   else if (k === "goal") html = label + date + amount;
   else if (k === "rate")
     html = rate + "<p>Новая ставка действует с сегодняшнего дня.</p>";
-  else if (k === "limit" || k === "adjust") html = amount;
+  else if (k === "limit")
+    html =
+      amount +
+      "<p>Для трат вне плана с начала этой недели. Подтверждённые планы и кредитные платежи лимит не расходуют.</p>";
+  else if (k === "adjust") html = amount;
   else {
     html =
       amount +
@@ -685,6 +805,38 @@ document.onclick = (e) => {
   }
   if (k === "close") return modal.close();
   if (!s) return;
+  if (k === "opsShift") {
+    const d = day(opsMonth ?? t.slice(0, 8) + "01");
+    d.setUTCMonth(d.getUTCMonth() + i);
+    opsMonth = i ? iso(d) : null;
+    return render();
+  }
+  if (k === "cashDay") {
+    const r = report.days[id];
+    return show(
+      full(id),
+      cashTotals(r) +
+        "<p>Доля недельного лимита · " +
+        rub(r.limit) +
+        "</p>" +
+        (breakdown(r.items) || blank("Нет операций")),
+    );
+  }
+  if (k === "classify") {
+    const e = s.events[i];
+    return show(
+      e.label,
+      `<p>${full(e.d)} · ${rub(e.value)}</p>
+      ${e.inferred ? "<p>Совпадает с прежним планом по дате, счёту, категории и сумме. Проверьте, верно ли определена операция.</p>" : ""}
+      <p>Меняется только учёт в отчёте и лимите. Баланс и расписание сохранятся.</p>${e.inferred ? btn("acceptClass", "Да, по плану", "", i) : ""} ${btn("setClass", e.planned ? "Считать вне плана" : "Считать плановой", "primary", i)}`,
+    );
+  }
+  if (k === "setClass" || k === "acceptClass")
+    return sync({
+      kind: "classify",
+      index: i,
+      planned: k === "acceptClass" || !s.events[i].planned,
+    });
   if (k === "editSeries") return form(s.plans[i].kind, "regular", i);
   if (["shiftMonth", "pickDay", "earlier"].includes(k)) {
     if (k === "pickDay") selectedDay = selectedDay === id ? null : id;
@@ -700,6 +852,7 @@ document.onclick = (e) => {
     return;
   }
   if (k === "page") {
+    opsMonth = null;
     planMonth = selectedDay = null;
     page = i;
     render();
@@ -747,6 +900,8 @@ document.onclick = (e) => {
     week += k === "back" ? -1 : 1;
     return render();
   }
+  if (k === "fit") fitRange = !fitRange;
+  if (k === "today") fitRange = false;
   if (k === "unit") {
     unit = i;
     count = [30, 84, 365][i];

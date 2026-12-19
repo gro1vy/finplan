@@ -3,6 +3,12 @@ import assert from "node:assert/strict";
 import {
   empty,
   accountOrder,
+  cashCalendar,
+  freeExpenses,
+  weekLimit,
+  halfYear,
+  classifyLegacy,
+  monday,
   monthRows,
   nextOccurrence,
   nextPayment,
@@ -383,4 +389,103 @@ test("Изменения серии сохраняют пропуски, под�
   );
   assert.equal(forecast(s, now, "2026-03-01")["2026-03-01"], 109650);
   assert.throws(() => apply(s, edit, now));
+});
+test("Проведение плана и кредита не расходует недельный лимит, факт включает обе траты", () => {
+  const s = setup({ rate: 0 });
+  apply(s, { kind: "limit", amount: 210000 }, t);
+  apply(s, { kind: "expense", id: 1, label: "Хлеб", amount: 500, date: t }, t);
+  apply(
+    s,
+    {
+      kind: "expense",
+      id: 1,
+      label: "Спорт",
+      amount: 1000,
+      date: t,
+      repeat: "week",
+      interval: 1,
+      days: [5],
+    },
+    t,
+  );
+  apply(
+    s,
+    { kind: "loan", id: 1, label: "Авто", amount: 2000, date: t, repeat: "no" },
+    t,
+  );
+  for (const index of [0, 1]) apply(s, { kind: "confirm", index, date: t }, t);
+  const { sum, days } = cashCalendar(s, "2026-01-01");
+  assert.equal(days[t].limit, 30000);
+  assert.equal(sum.planOut, 3000);
+  assert.equal(sum.expense, 3500);
+  assert.equal(freeExpenses(s, monday(t))[4], 500);
+  assert.equal(sum.limit, 180000);
+  assert.equal(cashCalendar(s, "2026-02-01").days["2026-02-01"].limit, 30000);
+  apply(s, { kind: "limit", amount: 33333 }, "2026-02-02");
+  assert.equal(weekLimit(s, t), 210000);
+  assert.equal(weekLimit(s, "2026-02-03"), 33333);
+});
+test("Позднее подтверждение учитывается в разных месяцах по плану и факту", () => {
+  const s = setup({ rate: 0 });
+  apply(
+    s,
+    {
+      kind: "income",
+      id: 1,
+      label: "Зарплата",
+      amount: 555,
+      date: "2026-01-31",
+      repeat: "no",
+    },
+    t,
+  );
+  apply(s, { kind: "confirm", date: "2026-01-31", index: 0 }, "2026-02-01");
+  assert.equal(cashCalendar(s, "2026-01-01").sum.planIn, 555);
+  const { sum } = cashCalendar(s, "2026-02-01");
+  assert.equal(sum.planIn, 0);
+  assert.equal(sum.income, 555);
+});
+test("Старое совпадение можно исправить, неоднозначное не угадываем", () => {
+  const s = setup();
+  const e = { kind: "expense", d: t, id: 1, label: "Кафе", value: -555 };
+  s.plans.push({
+    kind: "expense",
+    id: 1,
+    label: "Кафе",
+    amount: 555,
+    done: [t],
+  });
+  s.events.push({ ...e }, { ...e });
+  classifyLegacy(s);
+  assert.equal(s.events.at(-1).planned, undefined);
+  s.events.pop();
+  classifyLegacy(s);
+  assert.equal(s.events.at(-1).inferred, true);
+  apply(s, { kind: "classify", index: s.events.length - 1 }, t);
+  assert.equal(freeExpenses(s, monday(t))[4], 555);
+});
+test("График показывает доходы, расходы и прогноз процентов, исключает перевод", () => {
+  const s = setup(),
+    details = {};
+  apply(s, { kind: "transfer", id: 1, to: 0, amount: 500 }, t);
+  apply(s, { kind: "income", id: 1, label: "Доход", amount: 500, date: t }, t);
+  apply(
+    s,
+    {
+      kind: "expense",
+      id: 1,
+      label: "Кафе",
+      amount: 500,
+      date: add(t, 1),
+      repeat: "no",
+    },
+    t,
+  );
+  forecast(s, t, halfYear(t), details);
+  assert.equal(details[t].length, 3);
+  assert.deepEqual(
+    details[add(t, 1)].map((i) => i.value),
+    [-500, 101],
+  );
+  assert.equal(halfYear("2027-08-31"), "2028-02-29");
 });

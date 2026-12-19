@@ -127,6 +127,10 @@ export function accrue(s, d) {
   }
 }
 export function settle(s, today) {
+  if (!s.tracksPlans) {
+    classifyLegacy(s);
+    s.tracksPlans = true;
+  }
   for (let d = s.cursor; d && d < today; d = add(d, 1)) accrue(s, d);
   s.cursor = today;
 }
@@ -208,7 +212,23 @@ export function apply(s, x, t) {
   const a = s.accounts[id];
   if (kind === "limit") {
     money(amount, 0);
+    s.limits ??= [{ from: "0001-01-01", amount: s.limit }];
+    const from = monday(t);
+    if (s.limits.at(-1).from === from) s.limits.pop();
+    s.limits.push({ from, amount });
     s.limit = amount;
+    return;
+  }
+  if (kind === "classify") {
+    const e = s.events[index];
+    check(
+      Number.isInteger(index) &&
+        e &&
+        ["expense", "income"].includes(e.kind) &&
+        e.planIndex == null,
+    );
+    e.planned = typeof x.planned === "boolean" ? x.planned : !e.planned;
+    delete e.inferred;
     return;
   }
   if (kind === "goal") {
@@ -269,7 +289,12 @@ export function apply(s, x, t) {
         },
         t,
       );
-    }
+      Object.assign(s.events.at(-1), {
+        planned: true,
+        planIndex: index,
+        planDate: date,
+      });
+    } else (p.skipped ??= []).push(date);
     p.done.push(date);
     return;
   }
@@ -420,21 +445,140 @@ export function apply(s, x, t) {
   record(s, t, id, out ? -amount : amount, kind, label);
 }
 export const total = (s) => s.accounts.reduce((v, a) => v + a.balance, 0);
-export function forecast(s, t, end) {
+export function forecast(s, t, end, details) {
+  function item(d, label, value, planned) {
+    if (details && value) (details[d] ??= []).push({ label, value, planned });
+  }
   const b = { accounts: structuredClone(s.accounts), events: [] },
     values = {};
   let value = 0;
   for (const e of s.events) {
-    if (e.kind !== "transfer") value += e.value;
+    if (e.kind !== "transfer") {
+      value += e.value;
+      item(e.d, e.label + " · " + s.accounts[e.id].label, e.value, false);
+    }
     values[e.d] = value;
   }
   values[t] = total(s);
   for (let d = t; d <= end; d = add(d, 1)) {
     for (const p of s.plans)
-      if (occurs(p, d))
-        b.accounts[p.id].balance += (p.kind === "income" ? 1 : -1) * p.amount;
+      if (occurs(p, d)) {
+        const delta = (p.kind === "income" ? 1 : -1) * p.amount;
+        b.accounts[p.id].balance += delta;
+        item(d, p.label + " · " + s.accounts[p.id].label, delta, true);
+      }
     if (d !== t) values[d] = total(b);
     accrue(b, d);
   }
+  if (details)
+    for (const e of b.events)
+      item(e.d, e.label + " · " + b.accounts[e.id].label, e.value, true);
   return values;
+}
+
+// Old releases stored both skipped and confirmed dates in "done".
+// Only infer unambiguous matches, and let the owner correct the classification.
+export function classifyLegacy(s) {
+  const key = (d, id, label, value) => JSON.stringify([d, id, label, value]);
+  const slots = new Map(),
+    candidates = new Map();
+  for (const [index, p] of s.plans.entries()) {
+    for (const d of p.done) {
+      if (d < p.effective || d >= p.stop || p.skipped?.includes(d)) continue;
+      const k = key(
+        d,
+        p.id,
+        p.kind === "loan" ? "Кредит · " + p.label : p.label,
+        p.kind === "income" ? p.amount : -p.amount,
+      );
+      slots.set(k, slots.has(k) ? null : index);
+    }
+  }
+  for (const e of s.events) {
+    if (!["expense", "income"].includes(e.kind)) continue;
+    if (e.planIndex != null) {
+      const p = s.plans[e.planIndex];
+      if (p) slots.delete(key(e.planDate, e.id, e.label, e.value));
+    } else if (e.planned === undefined) {
+      const k = key(e.d, e.id, e.label, e.value);
+      candidates.set(k, candidates.has(k) ? null : e);
+    }
+  }
+  for (const [k, e] of candidates) {
+    if (e && slots.get(k) != null) {
+      e.planned = true;
+      e.inferred = true;
+    }
+  }
+}
+export function weekLimit(s, d) {
+  return s.limits?.findLast((item) => item.from <= d)?.amount ?? s.limit;
+}
+export function freeExpenses(s, first) {
+  const values = Array(7).fill(0);
+  const last = add(first, 6);
+  for (const e of s.events)
+    if (e.kind === "expense" && !e.planned && e.d >= first && e.d <= last)
+      values[diff(e.d, first)] -= e.value;
+  return values;
+}
+export function cashCalendar(s, first) {
+  const days = {};
+  for (let d = first; d.slice(0, 7) === first.slice(0, 7); d = add(d, 1)) {
+    const n = weekday(d),
+      limit = weekLimit(s, d);
+    // Split cross-month weeks to the kopeck without counting a week twice.
+    const share =
+      Math.round((limit * n) / 7) - Math.round((limit * (n - 1)) / 7);
+    days[d] = {
+      d,
+      limit: share,
+      income: 0,
+      expense: 0,
+      planIn: 0,
+      planOut: 0,
+      items: [],
+    };
+  }
+  function plan(d, label, value) {
+    const row = days[d];
+    if (!row) return;
+    if (value > 0) row.planIn += value;
+    else row.planOut -= value;
+    row.items.push({ label, value, planned: true });
+  }
+  for (const { p, d } of monthRows(s.plans, first))
+    plan(d, p.label, p.kind === "income" ? p.amount : -p.amount);
+  for (const e of s.events) {
+    if (e.planned) plan(e.planDate ?? e.d, e.label, e.value);
+    const row = days[e.d];
+    if (!row || !["income", "interest", "expense"].includes(e.kind)) continue;
+    if (e.kind === "expense") row.expense -= e.value;
+    else row.income += e.value;
+    row.items.push({ label: e.label, value: e.value });
+  }
+  const weeks = [],
+    sum = { income: 0, expense: 0, planIn: 0, planOut: 0, limit: 0 };
+  for (const row of Object.values(days)) {
+    if (!weeks.length || weekday(row.d) === 1)
+      weeks.push({
+        ...Object.fromEntries(Object.keys(sum).map((k) => [k, 0])),
+        days: [],
+      });
+    const week = weeks.at(-1);
+    week.days.push(row);
+    for (const k in sum) {
+      week[k] += row[k];
+      sum[k] += row[k];
+    }
+  }
+  return { weeks, sum, days };
+}
+export function halfYear(t) {
+  const m = day(t);
+  m.setUTCMonth(m.getUTCMonth() + 7, 0);
+  return add(
+    iso(m),
+    Math.min(day(t).getUTCDate(), m.getUTCDate()) - m.getUTCDate(),
+  );
 }

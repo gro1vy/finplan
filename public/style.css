@@ -525,3 +525,161 @@ dialog #toast {
 #calendar .out {
   background: #e69642;
 }
+.tag {
+  font-size: 12px;
+  padding: 3px 6px;
+  border: 0;
+  background: #edf3ee;
+  color: #245446;
+}
+.cashWeek,
+.cashFooter {
+  display: grid;
+  grid-template-columns: minmax(290px, 32%) 1fr;
+  gap: 18px;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 0;
+}
+.cashHead {
+  padding-top: 0;
+}
+.cashTotals {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  gap: 5px;
+  font-size: 13px;
+  align-items: baseline;
+}
+.cashTotals > * {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.cashTotals > :nth-child(3n + 1) {
+  text-align: left;
+}
+.cashTotals small {
+  font-size: 12px;
+}
+.cashDays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  text-align: center;
+}
+.cashDays button {
+  position: relative;
+  padding: 7px 2px;
+  background: #f6f8f6;
+  border: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.cashDays button:hover,
+.cashDays .current {
+  background: #e2f1e7;
+}
+.cashDays span {
+  display: block;
+  font-size: 12px;
+}
+.cashDays i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: #dd963b;
+  border-radius: 50%;
+  margin: 0 0 2px 3px;
+}
+.cashWeek:not(.cashHead) .cashDays small {
+  display: none;
+}
+.cashFooter {
+  grid-template-columns: 1fr 1fr;
+  border: 0;
+  background: #f1f6ef;
+  margin: 14px 0;
+  padding: 16px;
+  border-radius: 14px;
+  align-items: center;
+}
+.cashFooter p {
+  margin-bottom: 0;
+}
+.cashFooter .cashTotals {
+  font-size: 16px;
+}
+.breakdown {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  font-size: 13px;
+}
+.breakdown b {
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .cashWeek,
+  .cashFooter {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .cashHead {
+    display: none;
+  }
+  .cashWeek:not(.cashHead) .cashDays small {
+    display: block;
+  }
+  .cashDays span {
+    font-size: 10px;
+  }
+  .cashDays button {
+    padding: 4px 1px;
+    min-height: 54px;
+  }
+  .cashFooter .cashTotals {
+    font-size: 13px;
+  }
+}
+.timeline {
+  display: block;
+  cursor: ew-resize;
+  accent-color: #196552;
+  width: 100%;
+  height: 22px;
+  border: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+.axisInfo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.plot output {
+  width: max-content;
+  max-width: 95%;
+  z-index: 3;
+  box-shadow: 0 6px 20px #163c3120;
+}
+.plot output .breakdown {
+  padding: 5px 0 0;
+  color: #e3f2e8;
+}
+.cashDays em {
+  font-style: normal;
+}
+.cashDays em + em {
+  display: none;
+}
+@media (max-width: 650px) {
+  .cashDays em:first-child {
+    display: none;
+  }
+  .cashDays em + em {
+    display: block;
+  }
+  .cashDays span {
+    min-height: 15px;
+  }
+}

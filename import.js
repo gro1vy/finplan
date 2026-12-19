@@ -12,6 +12,7 @@ try {
   const current = await db.read();
   const original = JSON.parse(current.body);
   delete original.cursor;
+  delete original.tracksPlans;
   if (JSON.stringify(original) !== JSON.stringify(empty()))
     throw Error("База уже содержит данные");
   for (const field of ["accounts", "events", "plans", "goals"])
