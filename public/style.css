@@ -683,3 +683,24 @@ dialog #toast {
     min-height: 15px;
   }
 }
+.confirmed .row {
+  padding-bottom: 4px;
+}
+.confirmation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.confirmation span {
+  font-size: 13px;
+  font-weight: 550;
+  color: #18624b;
+  background: #e6f4ea;
+  padding: 6px 10px;
+  border-radius: 9px;
+}
+.confirmation button {
+  color: #86503a;
+}

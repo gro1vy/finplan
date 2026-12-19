@@ -10,6 +10,7 @@ import {
   classifyLegacy,
   monday,
   monthRows,
+  calendarRows,
   nextOccurrence,
   nextPayment,
   settle,
@@ -488,4 +489,105 @@ test("График показывает доходы, расходы и прог
     [-500, 101],
   );
   assert.equal(halfYear("2027-08-31"), "2028-02-29");
+});
+test("План и факт раздельны, отмена и повторная оплата не меняют серию", () => {
+  const s = setup({ rate: 0 }),
+    first = "2026-01-01";
+  apply(
+    s,
+    {
+      kind: "expense",
+      date: t,
+      amount: 2000,
+      label: "Спорт",
+      id: 1,
+      repeat: "week",
+      interval: 1,
+      days: [5],
+    },
+    t,
+  );
+  const confirm = { kind: "confirm", index: 0, date: t, amount: 1234 };
+  const undo = { ...confirm, kind: "undoConfirm" };
+  for (const amount of [0, null, -1, 2.1, 10001])
+    assert.throws(() => apply(s, { ...confirm, amount }, t));
+  apply(s, confirm, t);
+  const rows = calendarRows(s, first);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].event.value, -1234);
+  assert.equal(rows[0].p.amount, 2000);
+  assert.equal(cashCalendar(s, first).sum.planOut, 2000);
+  assert.equal(cashCalendar(s, first).sum.expense, 1234);
+  assert.equal(forecast(s, t, add(t, 7))[add(t, 7)], 106766);
+  assert.deepEqual(freeExpenses(s, monday(t)), Array(7).fill(0));
+  apply(s, undo, t);
+  assert.throws(() => apply(s, undo, t));
+  assert.equal(total(s), 110000);
+  assert.ok(occurs(s.plans[0], t));
+  assert.equal(cashCalendar(s, first).sum.expense, 0);
+  assert.equal(cashCalendar(s, first).sum.planOut, 2000);
+  apply(s, { ...confirm, amount: 3000 }, t);
+  assert.equal(total(s), 107000);
+  assert.equal(s.plans[0].amount, 2000);
+});
+test("Поздняя оплата кредита видна в исходном месяце и отменяется", () => {
+  const s = setup(),
+    date = "2026-01-31",
+    now = "2026-02-01";
+  apply(
+    s,
+    { kind: "loan", label: "Авто", id: 1, date, amount: 5000, repeat: "no" },
+    t,
+  );
+  apply(s, { kind: "confirm", index: 0, date, amount: 4500 }, now);
+  assert.equal(calendarRows(s, "2026-01-01")[0].event.d, now);
+  assert.equal(cashCalendar(s, "2026-01-01").sum.planOut, 5000);
+  assert.equal(cashCalendar(s, now).sum.expense, 4500);
+  apply(s, { kind: "undoConfirm", index: 0, date }, now);
+  assert.equal(s.accounts[1].balance, 10000);
+  assert.equal(nextOccurrence(s.plans[0], date), date);
+  assert.equal(cashCalendar(s, now).sum.expense, 0);
+});
+test("Отмена дохода возвращает возможность пополнить вклад", () => {
+  const s = setup({ type: "locked", end: "2026-03-01", rule: "once" });
+  apply(
+    s,
+    {
+      kind: "income",
+      label: "Бонус",
+      id: 0,
+      date: t,
+      amount: 4000,
+      repeat: "month",
+      days: [30],
+    },
+    t,
+  );
+  const x = { index: 0, date: t };
+  apply(s, { ...x, kind: "confirm", amount: 5555 }, t);
+  assert.equal(cashCalendar(s, "2026-01-01").sum.income, 5555);
+  assert.equal(cashCalendar(s, "2026-01-01").sum.planIn, 4000);
+  apply(s, { ...x, kind: "undoConfirm" }, t);
+  apply(s, { ...x, kind: "confirm", amount: 5000 }, t);
+  assert.equal(s.accounts[0].balance, 105000);
+});
+test("Отмена подтверждения после остановки серии возвращает только одну дату", () => {
+  const s = setup();
+  apply(
+    s,
+    {
+      kind: "expense",
+      label: "Кафе",
+      id: 1,
+      date: t,
+      amount: 400,
+      repeat: "month",
+      days: [30],
+    },
+    t,
+  );
+  for (const kind of ["confirm", "stop", "undoConfirm"])
+    apply(s, { kind, index: 0, date: t }, t);
+  assert.equal(monthRows(s.plans, "2026-01-01").length, 1);
+  assert.equal(monthRows(s.plans, "2026-03-01").length, 0);
 });

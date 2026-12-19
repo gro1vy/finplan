@@ -170,6 +170,55 @@ export function monthRows(plans, first) {
   }
   return rows;
 }
+// Keep confirmed entries visible only in the calendar, never in the forecast.
+export function calendarRows(s, first) {
+  const rows = monthRows(s.plans, first);
+  for (const event of s.events) {
+    if (
+      event.planIndex == null ||
+      event.planDate.slice(0, 7) !== first.slice(0, 7)
+    )
+      continue;
+    const i = event.planIndex;
+    rows.push({ p: s.plans[i], i, d: event.planDate, event });
+  }
+  return rows.sort((a, b) => a.d.localeCompare(b.d) || a.i - b.i);
+}
+
+function undoConfirmation(s, p, index, date) {
+  const pos = s.events.findIndex(
+    (e) => e.planIndex === index && e.planDate === date,
+  );
+  check(pos >= 0 && p.done.includes(date), "Подтверждение уже отменено");
+  const e = s.events[pos],
+    account = s.accounts[e.id];
+  const balance = account.balance - e.value;
+  check(balance >= 0, "Для отмены дохода на счёте недостаточно денег");
+  check(Number.isSafeInteger(balance));
+  account.balance = balance;
+  s.events.splice(pos, 1);
+  if (e.kind === "income") {
+    const last = s.events.findLast(
+      (r) =>
+        (r.kind === "income" && r.id === e.id) ||
+        (r.kind === "transfer" && r.to === e.id),
+    );
+    account.last = last?.d.slice(0, 7);
+  }
+  p.done = p.done.filter((d) => d !== date);
+  // An edited or stopped series may no longer cover the original occurrence.
+  if (!occurs(p, date)) {
+    s.plans.push({
+      kind: p.kind,
+      id: p.id,
+      label: p.label,
+      amount: p.amount,
+      date,
+      repeat: "no",
+      done: [],
+    });
+  }
+}
 export function apply(s, x, t) {
   const {
     kind,
@@ -267,7 +316,7 @@ export function apply(s, x, t) {
     record(s, t, s.accounts.length - 1, amount, "open", "Открытие счёта");
     return;
   }
-  if (["confirm", "skip", "stop"].includes(kind)) {
+  if (["confirm", "undoConfirm", "skip", "stop"].includes(kind)) {
     const p = s.plans[index];
     check(Number.isInteger(index) && p);
     if (kind === "stop") {
@@ -275,6 +324,7 @@ export function apply(s, x, t) {
       return;
     }
     valid(date);
+    if (kind === "undoConfirm") return undoConfirmation(s, p, index, date);
     check(occurs(p, date));
     if (kind === "confirm") {
       check(date <= t);
@@ -282,6 +332,7 @@ export function apply(s, x, t) {
         s,
         {
           ...p,
+          amount: amount === undefined ? p.amount : amount,
           kind: p.kind === "income" ? "income" : "expense",
           date: t,
           repeat: "no",
@@ -550,7 +601,14 @@ export function cashCalendar(s, first) {
   for (const { p, d } of monthRows(s.plans, first))
     plan(d, p.label, p.kind === "income" ? p.amount : -p.amount);
   for (const e of s.events) {
-    if (e.planned) plan(e.planDate ?? e.d, e.label, e.value);
+    if (e.planned) {
+      const original = s.plans[e.planIndex];
+      plan(
+        e.planDate ?? e.d,
+        e.label,
+        original ? Math.sign(e.value) * original.amount : e.value,
+      );
+    }
     const row = days[e.d];
     if (!row || !["income", "interest", "expense"].includes(e.kind)) continue;
     if (e.kind === "expense") row.expense -= e.value;

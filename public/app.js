@@ -12,7 +12,7 @@ import {
   weekLimit,
   cashCalendar,
   nextOccurrence,
-  monthRows,
+  calendarRows,
   restriction,
   payoutBasis,
   cycleStart,
@@ -312,13 +312,20 @@ function seriesCard(p, i) {
  <small>${next ? "Ближайшая · " + full(next) : "Нет оставшихся дат"} · ${p.until ? "по " + full(p.until) : "Бессрочно"}</small>
  <div>${btn("editSeries", "Изменить", "link", i)}${btn("stop", "Остановить", "link", i)}</div></section>`;
 }
-function calendarEntry({ d, p, i }) {
+function calendarEntry({ d, p, i, event }) {
+  if (event)
+    return `<section class="confirmed"><div class="row"><span>${p.kind === "loan" ? "Кредит · " : ""}${esc(p.label)}
+  <small>${full(d)} · ${esc(s.accounts[p.id].label)}</small>
+  <small>План ${rub(p.amount)} · Факт ${rub(Math.abs(event.value))}</small></span>
+  ${signed({ ...p, amount: Math.abs(event.value) })}</div>
+  <div class="confirmation"><span>✓ Подтверждено${event.d === d ? "" : " · " + full(event.d)}</span>${btn("undoConfirm", "Отменить", "link", i + "," + d)}</div></section>`;
+
   return `<section><div class="row"><span>${p.kind === "loan" ? "Кредит · " : ""}${esc(p.label)}<small>${full(d)} · ${esc(s.accounts[p.id].label)}${p.repeat === "no" ? "" : " · регулярно"}</small></span>${signed(p)}</div>
- ${d <= t ? btn("confirm", "Провести сегодня", "primary", i + "," + d) : ""}${btn("skip", "Пропустить", "link", i + "," + d)}</section>`;
+ ${d <= t ? btn("confirm", "Подтвердить", "primary", i + "," + d) : ""}${btn("skip", "Пропустить", "link", i + "," + d)}</section>`;
 }
 function plans() {
   const first = planMonth ?? t.slice(0, 8) + "01";
-  const rows = monthRows(s.plans, first);
+  const rows = calendarRows(s, first);
   const shown = selectedDay ? rows.filter((r) => r.d === selectedDay) : rows;
   const cells = daysShort.map((d) => `<small>${d}</small>`);
   cells.push("<span></span>".repeat(weekday(first) - 1));
@@ -349,7 +356,7 @@ function plans() {
  <div class="monthGrid">${cells.join("")}</div>
  <div class="head"><small><i class="in"></i> Доходы　<i class="out"></i> Расходы</small>${btn("shiftMonth", "Текущий месяц", "link", 0)}</div>
  ${earlier.length ? btn("earlier", "К просроченным · " + full(earlier[0].d), "notice", earlier[0].d) : ""}
- <p>Планы попадают в баланс после подтверждения. Проведённые операции доступны в истории.</p>
+ <p>Планы попадают в баланс после подтверждения. Подтверждение можно отменить, чтобы вернуть операцию в план.</p>
  ${selectedDay ? btn("pickDay", "Показать весь месяц", "link") : ""}
  ${shown.map(calendarEntry).join("") || blank("Нет планов " + (selectedDay ? "на " + full(selectedDay) : "на этот месяц"))}</article>`;
 }
@@ -779,6 +786,13 @@ document.onsubmit = (e) => {
     data = new FormData(f),
     x = Object.fromEntries(data);
   if (f.id === "login") return sync({ key: x.key.trim() });
+  if (f.dataset.kind === "confirm")
+    return sync({
+      kind: "confirm",
+      index: +f.dataset.index,
+      date: f.dataset.date,
+      amount: Math.round(Number(x.amount) * 100),
+    });
   x.kind = f.dataset.kind;
   if (f.dataset.editIndex !== undefined)
     x.editIndex = Number(f.dataset.editIndex);
@@ -881,10 +895,49 @@ document.onclick = (e) => {
       return toast("Добавьте второй счёт");
     return form(k, id);
   }
-  if (["confirm", "skip", "stop", "remove"].includes(k)) {
+  if (k === "confirm" || k === "undoConfirm") {
+    const [index, date] = id.split(",");
+    const p = s.plans[+index];
+    if (k === "undoConfirm") {
+      const event = s.events.find(
+        (e) => e.planIndex === +index && e.planDate === date,
+      );
+      if (
+        event &&
+        confirm(
+          "Отменить подтверждение «" +
+            p.label +
+            "»? " +
+            (event.value > 0
+              ? "Баланс уменьшится на "
+              : "Баланс увеличится на ") +
+            rub(Math.abs(event.value)) +
+            ". Операция вернётся в план на " +
+            full(date) +
+            ".",
+        )
+      )
+        sync({ kind: k, index: +index, date });
+      return;
+    }
+    show(
+      p.kind === "income"
+        ? "Подтвердить доход"
+        : p.kind === "loan"
+          ? "Подтвердить платёж"
+          : "Подтвердить расход",
+      `<p>${esc(p.label)} · ${esc(s.accounts[p.id].label)}<br>План на ${full(date)} · ${rub(p.amount)}</p>
+      <form data-kind="confirm" data-index="${index}" data-date="${date}">
+      ${input("amount", "Фактическая сумма, ₽", "number", (p.amount / 100).toFixed(2), 'min="0.01" step="0.01" inputmode="decimal"')}
+      <small>Дата проведения · ${full(t)}. Сумма в плане сохранится.</small>
+      <button class="primary">Провести сегодня</button></form>`,
+    );
+    $("dialog input").select();
+    return;
+  }
+  if (["skip", "stop", "remove"].includes(k)) {
     const [index, date] = id.split(",");
     if (
-      k === "confirm" ||
       confirm(
         k === "remove"
           ? "Удалить цель?"
