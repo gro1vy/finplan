@@ -185,26 +185,44 @@ export function calendarRows(s, first) {
   return rows.sort((a, b) => a.d.localeCompare(b.d) || a.i - b.i);
 }
 
+export function canUndo(e) {
+  return ["income", "expense", "transfer", "adjust"].includes(e?.kind);
+}
+export function undoBalances(s, e) {
+  const balances = [{ id: e.id, balance: s.accounts[e.id].balance - e.value }];
+  if (e.kind === "transfer")
+    balances.push({ id: e.to, balance: s.accounts[e.to].balance + e.value });
+  return balances;
+}
+function undoEvent(s, pos) {
+  const e = s.events[pos];
+  check(Number.isInteger(pos) && canUndo(e), "Операцию нельзя отменить");
+  const balances = undoBalances(s, e);
+  // Check both sides of a transfer before changing either account.
+  for (const { balance } of balances) {
+    check(balance >= 0, "Для отмены на счёте недостаточно денег");
+    check(Number.isSafeInteger(balance));
+  }
+  for (const { id, balance } of balances) s.accounts[id].balance = balance;
+  s.events.splice(pos, 1);
+  const target =
+    e.kind === "transfer" ? e.to : e.kind === "income" ? e.id : null;
+  if (target != null) {
+    const last = s.events.findLast(
+      (r) =>
+        (r.kind === "income" && r.id === target) ||
+        (r.kind === "transfer" && r.to === target),
+    );
+    if (last) s.accounts[target].last = last.d.slice(0, 7);
+    else delete s.accounts[target].last;
+  }
+}
 function undoConfirmation(s, p, index, date) {
   const pos = s.events.findIndex(
     (e) => e.planIndex === index && e.planDate === date,
   );
   check(pos >= 0 && p.done.includes(date), "Подтверждение уже отменено");
-  const e = s.events[pos],
-    account = s.accounts[e.id];
-  const balance = account.balance - e.value;
-  check(balance >= 0, "Для отмены дохода на счёте недостаточно денег");
-  check(Number.isSafeInteger(balance));
-  account.balance = balance;
-  s.events.splice(pos, 1);
-  if (e.kind === "income") {
-    const last = s.events.findLast(
-      (r) =>
-        (r.kind === "income" && r.id === e.id) ||
-        (r.kind === "transfer" && r.to === e.id),
-    );
-    account.last = last?.d.slice(0, 7);
-  }
+  undoEvent(s, pos);
   p.done = p.done.filter((d) => d !== date);
   // An edited or stopped series may no longer cover the original occurrence.
   if (!occurs(p, date)) {
@@ -267,6 +285,13 @@ export function apply(s, x, t) {
     s.limits.push({ from, amount });
     s.limit = amount;
     return;
+  }
+  if (kind === "undoEvent") {
+    const e = s.events[index];
+    check(Number.isInteger(index) && canUndo(e), "Операцию нельзя отменить");
+    if (e.planIndex != null)
+      return undoConfirmation(s, s.plans[e.planIndex], e.planIndex, e.planDate);
+    return undoEvent(s, index);
   }
   if (kind === "classify") {
     const e = s.events[index];

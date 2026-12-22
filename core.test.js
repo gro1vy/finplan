@@ -591,3 +591,60 @@ test("Отмена подтверждения после остановки се
   assert.equal(monthRows(s.plans, "2026-01-01").length, 1);
   assert.equal(monthRows(s.plans, "2026-03-01").length, 0);
 });
+test("Отмена расхода, дохода и корректировки обновляет отчёт и лимит", () => {
+  const s = setup();
+  for (const kind of ["income", "expense", "adjust"]) {
+    apply(s, { kind, id: 1, label: "Тест", amount: 1234, date: t }, t);
+    apply(s, { kind: "undoEvent", index: 2 }, t);
+    assert.equal(s.accounts[1].balance, 10000);
+    assert.equal(cashCalendar(s, "2026-01-01").sum.expense, 0);
+    assert.deepEqual(freeExpenses(s, monday(t)), Array(7).fill(0));
+  }
+  assert.throws(() => apply(s, { kind: "undoEvent", index: 1 }, t));
+  settle(s, add(t, 1));
+  assert.throws(() => apply(s, { kind: "undoEvent", index: 2 }, add(t, 1)));
+});
+test("Отмена перевода восстанавливает оба остатка и возможность пополнения", () => {
+  const s = setup({ type: "locked", end: "2026-03-01", rule: "once" });
+  const op = { kind: "transfer", id: 1, to: 0, amount: 555 };
+  apply(s, op, t);
+  assert.throws(() => apply(s, op, t));
+  apply(s, { kind: "undoEvent", index: 2 }, t);
+  assert.deepEqual(
+    s.accounts.map((a) => a.balance),
+    [100000, 10000],
+  );
+  apply(s, op, t);
+});
+test("Нельзя частично отменить перевод, если деньги потрачены", () => {
+  const s = setup();
+  apply(s, { kind: "transfer", id: 0, to: 1, amount: 5000 }, t);
+  apply(
+    s,
+    { kind: "expense", id: 1, label: "Покупка", amount: 14000, date: t },
+    t,
+  );
+  const snapshot = structuredClone(s);
+  assert.throws(() => apply(s, { kind: "undoEvent", index: 2 }, t));
+  assert.deepEqual(s, snapshot);
+});
+test("Отмена из истории возвращает в план исходную сумму", () => {
+  const s = setup();
+  apply(
+    s,
+    {
+      kind: "loan",
+      id: 1,
+      label: "Кредит",
+      date: t,
+      amount: 1500,
+      repeat: "no",
+    },
+    t,
+  );
+  apply(s, { kind: "confirm", index: 0, date: t, amount: 1234 }, t);
+  apply(s, { kind: "undoEvent", index: 2 }, t);
+  assert.ok(occurs(s.plans[0], t));
+  assert.equal(s.accounts[1].balance, 10000);
+  assert.equal(cashCalendar(s, "2026-01-01").sum.planOut, 1500);
+});

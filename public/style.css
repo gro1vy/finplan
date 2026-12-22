@@ -704,3 +704,19 @@ dialog #toast {
 .confirmation button {
   color: #86503a;
 }
+.historyAmount {
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+}
+.undoLink {
+  color: #86503a;
+  font-size: 13px;
+  border: 0;
+  padding: 6px 0 6px 10px;
+}
+.undoBalance {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  line-height: 1.55;
+}

@@ -19,6 +19,8 @@ import {
   scheduled,
   nextPayment,
   accountOrder,
+  canUndo,
+  undoBalances,
   empty,
   apply,
   settle,
@@ -108,6 +110,7 @@ async function sync(x) {
         return;
       }
     }
+    if (!x && modal.open) return;
     online = true;
     if (x) modal.close();
     if (!s || next.rev !== s.rev || t !== next.t || x) {
@@ -252,7 +255,7 @@ function history(all) {
       .slice(0, all ? undefined : 5)
       .map(
         (e, j) =>
-          `<div class="row"><i class="tile ${e.kind === "transfer" ? "c2" : e.value > 0 ? "c0" : "c1"}">${e.kind === "transfer" ? "⇄" : e.value > 0 ? "↙" : "↗"}</i><span>${esc(e.label)}<small>${esc(s.accounts[e.id].label)}${e.to != null ? " → " + esc(s.accounts[e.to].label) : ""} · ${full(e.d)}${eventMark(e, events.length - 1 - j, all)}</small></span><strong class="${e.value > 0 ? "green" : ""}">${e.kind === "transfer" ? rub(-e.value) : (e.value > 0 ? "+" : "") + rub(e.value)}</strong></div>`,
+          `<div class="row"><i class="tile ${e.kind === "transfer" ? "c2" : e.value > 0 ? "c0" : "c1"}">${e.kind === "transfer" ? "⇄" : e.value > 0 ? "↙" : "↗"}</i><span>${esc(e.label)}<small>${esc(s.accounts[e.id].label)}${e.to != null ? " → " + esc(s.accounts[e.to].label) : ""} · ${full(e.d)}${eventMark(e, events.length - 1 - j, all)}</small></span><div class="historyAmount"><strong class="${e.value > 0 ? "green" : ""}">${e.kind === "transfer" ? rub(-e.value) : (e.value > 0 ? "+" : "") + rub(e.value)}</strong>${canUndo(e) ? btn("reviewUndo", "Отменить", "undoLink", events.length - 1 - j) : ""}</div></div>`,
       )
       .join("") || blank("Здесь появятся проведённые операции.")
   }</article>`;
@@ -836,6 +839,25 @@ document.onclick = (e) => {
         (breakdown(r.items) || blank("Нет операций")),
     );
   }
+  if (k === "reviewUndo") {
+    const e = s.events[i],
+      changes = undoBalances(s, e);
+    const blocked = changes.some((c) => c.balance < 0);
+    const note =
+      e.planIndex != null
+        ? "Вернётся в план на " + full(e.planDate) + "."
+        : e.planned
+          ? "У этой записи нет ссылки на расписание. План автоматически не восстановится."
+          : "";
+    return show(
+      "Отменить операцию?",
+      `<p>${full(e.d)} · ${esc(e.label)} · ${rub(Math.abs(e.value))}</p>
+      ${changes.map(({ id, balance }) => `<div class="undoBalance"><b>${esc(s.accounts[id].label)}</b><div>${rub(s.accounts[id].balance)} → ${rub(balance)}</div></div>`).join("")}
+      ${blocked ? "<p>Недостаточно денег для отмены. Баланс не может стать отрицательным.</p>" : `<p>Запись исчезнет из истории. ${note} ${changes.some((c) => s.accounts[c.id].type !== "plain") ? "Ранее начисленные проценты сохранятся." : ""}</p>`}
+      <div class="actions">${btn("close", "Оставить")}${blocked ? "" : btn("undoEvent", "Отменить операцию", "primary", i)}</div>`,
+    );
+  }
+  if (k === "undoEvent") return sync({ kind: k, index: i });
   if (k === "classify") {
     const e = s.events[i];
     return show(
