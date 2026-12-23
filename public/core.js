@@ -375,6 +375,30 @@ export function apply(s, x, t) {
     return;
   }
   check(Number.isInteger(id) && a, "Сначала добавьте счёт");
+  if (kind === "editPlan") {
+    const p = s.plans[index];
+    check(Number.isInteger(index) && p, "План не найден");
+    valid(x.originalDate);
+    check(
+      occurs(p, x.originalDate),
+      "Эта операция уже проведена, пропущена или изменена",
+    );
+    valid(date);
+    check(
+      date >= t || date === x.originalDate,
+      "Выберите сегодняшнюю или будущую дату",
+    );
+    money(amount);
+    const changes = { id, date, amount, label: name(x.label) };
+    if (p.repeat === "no") Object.assign(p, changes);
+    else {
+      // Detach just this occurrence, leaving the rest of the schedule intact.
+      p.done.push(x.originalDate);
+      (p.skipped ??= []).push(x.originalDate);
+      s.plans.push({ ...changes, kind: p.kind, repeat: "no", done: [] });
+    }
+    return;
+  }
   if (kind === "editAccount") {
     const label = name(x.label);
     check(

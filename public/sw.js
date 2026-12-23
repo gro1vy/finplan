@@ -1,4 +1,4 @@
-const cache = "rovno-v9";
+const cache = "rovno-v10";
 self.oninstall = (e) =>
   e.waitUntil(
     caches

@@ -648,3 +648,95 @@ test("Отмена из истории возвращает в план исхо
   assert.equal(s.accounts[1].balance, 10000);
   assert.equal(cashCalendar(s, "2026-01-01").sum.planOut, 1500);
 });
+test("Редактирование кредита переносит план и меняет счёт без списания", () => {
+  const s = setup({ rate: 0 }),
+    date = add(t, 2);
+  apply(
+    s,
+    { kind: "loan", label: "Авто", id: 0, date: t, amount: 4000, repeat: "no" },
+    t,
+  );
+  const edit = {
+    kind: "editPlan",
+    index: 0,
+    originalDate: t,
+    date,
+    id: 1,
+    label: "Автомобиль",
+    amount: 5555,
+  };
+  apply(s, edit, t);
+  assert.equal(total(s), 110000);
+  assert.equal(s.plans[0].kind, "loan");
+  assert.equal(cashCalendar(s, "2026-01-01").sum.planOut, 0);
+  assert.equal(cashCalendar(s, "2026-02-01").sum.planOut, 5555);
+  assert.equal(forecast(s, t, date)[date], 104445);
+  apply(s, { kind: "confirm", index: 0, date }, date);
+  assert.equal(s.accounts[1].balance, 4445);
+  assert.equal(s.events.at(-1).label, "Кредит · Автомобиль");
+  assert.throws(() => apply(s, { ...edit, originalDate: date }, date));
+});
+test("Изменение только одного повтора не дублирует траты и сохраняет серию", () => {
+  const s = setup({ rate: 0 });
+  apply(
+    s,
+    {
+      kind: "expense",
+      label: "Спорт",
+      id: 1,
+      date: t,
+      amount: 1000,
+      repeat: "week",
+      days: [5],
+      interval: 1,
+    },
+    t,
+  );
+  const edit = {
+    kind: "editPlan",
+    index: 0,
+    originalDate: t,
+    date: add(t, 1),
+    id: 1,
+    label: "Тренировка",
+    amount: 1200,
+  };
+  for (const bad of [
+    { amount: 0 },
+    { id: 9 },
+    { label: " " },
+    { date: add(t, -2) },
+  ])
+    assert.throws(() => apply(s, { ...edit, ...bad }, t));
+  apply(s, edit, t);
+  assert.equal(occurs(s.plans[0], t), false);
+  assert.equal(occurs(s.plans[0], add(t, 7)), true);
+  assert.equal(forecast(s, t, add(t, 7))[add(t, 7)], 107800);
+  assert.equal(s.plans[0].amount, 1000);
+  assert.throws(() => apply(s, edit, t));
+});
+test("Перенос разовой траты на сегодня требует подтверждения", () => {
+  const s = setup(),
+    date = add(t, 1);
+  apply(
+    s,
+    { kind: "expense", date, id: 1, label: "Кафе", amount: 1000, repeat: "no" },
+    t,
+  );
+  apply(
+    s,
+    {
+      kind: "editPlan",
+      index: 0,
+      originalDate: date,
+      date: t,
+      id: 1,
+      label: "Обед",
+      amount: 800,
+    },
+    t,
+  );
+  assert.equal(total(s), 110000);
+  assert.equal(nextOccurrence(s.plans[0], t), t);
+  assert.equal(s.plans.length, 1);
+});

@@ -112,6 +112,10 @@ async function sync(x) {
     }
     if (!x && modal.open) return;
     online = true;
+    if (x?.kind === "editPlan") {
+      planMonth = x.date.slice(0, 8) + "01";
+      if (selectedDay) selectedDay = x.date;
+    }
     if (x) modal.close();
     if (!s || next.rev !== s.rev || t !== next.t || x) {
       s = next;
@@ -324,7 +328,7 @@ function calendarEntry({ d, p, i, event }) {
   <div class="confirmation"><span>✓ Подтверждено${event.d === d ? "" : " · " + full(event.d)}</span>${btn("undoConfirm", "Отменить", "link", i + "," + d)}</div></section>`;
 
   return `<section><div class="row"><span>${p.kind === "loan" ? "Кредит · " : ""}${esc(p.label)}<small>${full(d)} · ${esc(s.accounts[p.id].label)}${p.repeat === "no" ? "" : " · регулярно"}</small></span>${signed(p)}</div>
- ${d <= t ? btn("confirm", "Подтвердить", "primary", i + "," + d) : ""}${btn("skip", "Пропустить", "link", i + "," + d)}</section>`;
+ ${d <= t ? btn("confirm", "Подтвердить", "primary", i + "," + d) : ""}${btn("editPlan", "Изменить", "link", i + "," + d)}${btn("skip", "Пропустить", "link", i + "," + d)}</section>`;
 }
 function plans() {
   const first = planMonth ?? t.slice(0, 8) + "01";
@@ -552,7 +556,7 @@ function show(title, html) {
     html;
   modal.showModal();
 }
-function form(k, id, editIndex) {
+function form(k, id, editIndex, originalDate) {
   const editing = s.plans[editIndex];
   const a = s.accounts[id],
     order = accountOrder(s),
@@ -723,7 +727,7 @@ function form(k, id, editIndex) {
               .map((c) => `<option value="${esc(c)}"></option>`)
               .join("") +
             "</datalist>") + date;
-      if (k === "expense" || k === "income")
+      if (!originalDate && (k === "expense" || k === "income"))
         html +=
           select(
             "repeat",
@@ -756,11 +760,27 @@ function form(k, id, editIndex) {
     }
   }
   show(
-    editing ? "Изменить серию · " + kinds[k] : kinds[k],
+    originalDate
+      ? "Изменить · " + kinds[k]
+      : editing
+        ? "Изменить серию · " + kinds[k]
+        : kinds[k],
     `<form data-kind="${k}" data-id="${id}">${html}<button class="primary">Сохранить</button></form>`,
   );
   const f = $("dialog form");
-  if (editing) {
+  if (originalDate) {
+    f.dataset.originalDate = originalDate;
+    f.dataset.index = editIndex;
+    f.elements.id.value = editing.id;
+    f.elements.label.value = editing.label;
+    f.elements.amount.value = editing.amount / 100;
+    f.elements.date.min = originalDate < t ? originalDate : t;
+    f.elements.date.value = originalDate;
+    f.querySelector("p").textContent =
+      editing.repeat === "no"
+        ? "Операция останется в плане до подтверждения."
+        : "Изменится только этот платёж. Он станет отдельным планом, остальные даты серии сохранятся.";
+  } else if (editing) {
     f.dataset.editIndex = editIndex;
     for (const key of ["id", "label", "repeat", "date", "until", "interval"])
       if (editing[key] != null) f.elements[key].value = editing[key];
@@ -797,6 +817,11 @@ document.onsubmit = (e) => {
       amount: Math.round(Number(x.amount) * 100),
     });
   x.kind = f.dataset.kind;
+  if (f.dataset.originalDate) {
+    x.kind = "editPlan";
+    x.index = Number(f.dataset.index);
+    x.originalDate = f.dataset.originalDate;
+  }
   if (f.dataset.editIndex !== undefined)
     x.editIndex = Number(f.dataset.editIndex);
   x.id = Number(x.id ?? f.dataset.id);
@@ -873,6 +898,10 @@ document.onclick = (e) => {
       index: i,
       planned: k === "acceptClass" || !s.events[i].planned,
     });
+  if (k === "editPlan") {
+    const [index, d] = id.split(",");
+    return form(s.plans[index].kind, "single", Number(index), d);
+  }
   if (k === "editSeries") return form(s.plans[i].kind, "regular", i);
   if (["shiftMonth", "pickDay", "earlier"].includes(k)) {
     if (k === "pickDay") selectedDay = selectedDay === id ? null : id;
