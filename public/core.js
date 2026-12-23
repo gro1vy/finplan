@@ -622,6 +622,28 @@ export function freeExpenses(s, first) {
       values[diff(e.d, first)] -= e.value;
   return values;
 }
+// Today's point is the actual balance. Allocate the unspent budget only
+// to future dates and round cumulative shares so no kopecks go missing.
+export function forecastWithLimits(s, t, end, base = forecast(s, t, end)) {
+  const values = { [t]: base[t] };
+  const spent = freeExpenses(s, monday(t)).reduce((sum, n) => sum + n, 0);
+  let allocated = 0;
+  for (let first = add(t, 1); first <= end; ) {
+    const length = 8 - weekday(first);
+    const budget = Math.max(
+      0,
+      weekLimit(s, first) - (length === 7 ? 0 : spent),
+    );
+    for (let i = 1; i <= length; i++) {
+      const d = add(first, i - 1);
+      if (d > end) break;
+      values[d] = base[d] - allocated - Math.round((budget * i) / length);
+    }
+    allocated += budget;
+    first = add(first, length);
+  }
+  return values;
+}
 export function cashCalendar(s, first) {
   const days = {};
   for (let d = first; d.slice(0, 7) === first.slice(0, 7); d = add(d, 1)) {

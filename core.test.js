@@ -17,6 +17,7 @@ import {
   apply,
   total,
   forecast,
+  forecastWithLimits,
   occurs,
   add,
 } from "./public/core.js";
@@ -739,4 +740,59 @@ test("Перенос разовой траты на сегодня требуе�
   assert.equal(total(s), 110000);
   assert.equal(nextOccurrence(s.plans[0], t), t);
   assert.equal(s.plans.length, 1);
+});
+test("Остаток лимита распределяется до воскресенья, следующая неделя получает полный лимит", () => {
+  const s = setup({ rate: 0 });
+  apply(s, { kind: "limit", amount: 210000 }, t);
+  apply(
+    s,
+    { kind: "expense", id: 0, date: t, amount: 30000, label: "Покупка" },
+    t,
+  );
+  apply(
+    s,
+    { kind: "loan", id: 1, date: t, amount: 1000, label: "Авто", repeat: "no" },
+    t,
+  );
+  apply(s, { kind: "confirm", index: 0, date: t }, t);
+  const snapshot = structuredClone(s),
+    end = add(t, 9);
+  const plan = forecast(s, t, end),
+    limited = forecastWithLimits(s, t, end, plan);
+  assert.equal(limited[t], total(s));
+  for (const [offset, cost] of [
+    [1, 90000],
+    [2, 180000],
+    [3, 210000],
+    [9, 390000],
+  ]) {
+    const d = add(t, offset);
+    assert.equal(plan[d] - limited[d], cost);
+  }
+  assert.deepEqual(s, snapshot);
+});
+test("Перерасход не переносится и неполная неделя не теряет копейки", () => {
+  const s = setup({ rate: 0 });
+  const end = add(t, 9);
+  assert.deepEqual(forecastWithLimits(s, t, end), forecast(s, t, end));
+  apply(s, { kind: "limit", amount: 1001 }, t);
+  const f = forecastWithLimits(s, t, end);
+  assert.equal(f[t] - f[add(t, 2)], 1001);
+  assert.equal(f[t] - f[end], 2002);
+  apply(
+    s,
+    { kind: "expense", id: 1, date: t, amount: 2000, label: "Такси" },
+    t,
+  );
+  const g = forecastWithLimits(s, t, end);
+  assert.equal(g[t], g[add(t, 2)]);
+  assert.equal(g[t] - g[end], 1001);
+});
+test("В воскресенье следующий день начинает новый недельный бюджет", () => {
+  const s = setup({ rate: 0 }),
+    sun = add(t, 2);
+  apply(s, { kind: "limit", amount: 210000 }, sun);
+  const plan = forecastWithLimits(s, sun, add(sun, 7));
+  assert.equal(plan[sun] - plan[add(sun, 1)], 30000);
+  assert.equal(plan[sun] - plan[add(sun, 7)], 210000);
 });

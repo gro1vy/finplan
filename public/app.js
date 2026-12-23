@@ -7,6 +7,7 @@ import {
   monday,
   total,
   forecast,
+  forecastWithLimits,
   halfYear,
   freeExpenses,
   weekLimit,
@@ -393,6 +394,10 @@ function zoom(n) {
   unit = count > 180 ? 2 : count > 45 ? 1 : 0;
   move(Math.round((old - count) / 2));
 }
+const visibleLines = { plan: true, limits: true };
+function lineToggle(key, label) {
+  return `<label class="${key}"><input type="checkbox" data-line="${key}" ${visibleLines[key] ? "checked" : ""}>${label}</label>`;
+}
 let chartCache,
   fitRange = false;
 function chart(sliding = false) {
@@ -402,20 +407,22 @@ function chart(sliding = false) {
   const through = end > horizon ? end : horizon;
   if (chartCache?.book !== s || chartCache.end < through) {
     const details = {},
-      data = forecast(s, t, through, details);
+      data = forecast(s, t, through, details),
+      limited = forecastWithLimits(s, t, through, data);
     const fixed = Object.entries(data)
       .filter(([d]) => d >= t && d <= horizon)
-      .map(([, v]) => v);
+      .flatMap(([d, v]) => [v, limited[d]]);
     chartCache = {
       book: s,
       end: through,
+      limited,
       data,
       details,
       lo: Math.min(0, ...fixed),
       hi: Math.max(0, ...fixed),
     };
   }
-  const { data, details } = chartCache;
+  const { data, details, limited } = chartCache;
   const w =
       el.clientWidth - parseFloat(getComputedStyle(el).paddingLeft) * 2 - 2,
     h = 218;
@@ -423,12 +430,21 @@ function chart(sliding = false) {
   let last = 0;
   for (const d in data) if (d < start) last = data[d];
   const values = dates.map((d) => (last = data[d] ?? last));
-  const lo = fitRange ? Math.min(...values) : chartCache.lo,
-    hi = fitRange ? Math.max(...values) : chartCache.hi,
+  const budgetValues = dates.map((d, i) => limited[d] ?? values[i]);
+  const visible = dates.flatMap((d, i) =>
+    d <= t
+      ? [values[i]]
+      : [
+          ...(visibleLines.plan ? [values[i]] : []),
+          ...(visibleLines.limits ? [budgetValues[i]] : []),
+        ],
+  );
+  const lo = fitRange && visible.length ? Math.min(...visible) : chartCache.lo,
+    hi = fitRange && visible.length ? Math.max(...visible) : chartCache.hi,
     pad = Math.max(100, (hi - lo) * 0.05),
     below = lo === 0 ? 0 : lo - pad,
     above = hi + pad,
-    overflow = values.some((v) => v > above || v < below);
+    overflow = visible.some((v) => v > above || v < below);
   const x = (i) => 54 + (i * (w - 70)) / (count - 1),
     y = (v) =>
       15 +
@@ -440,6 +456,13 @@ function chart(sliding = false) {
     a >= b
       ? ""
       : `<path fill="url(#${future ? "amber" : "mint"})" d="M${points.slice(a, b + 1).join(" L")} L${x(b)},${h - 14} H${x(a)}Z"/><polyline fill="none" stroke="${future ? "#d68c35" : "#19755f"}" stroke-width="2.8" stroke-linejoin="round" ${future ? 'stroke-dasharray="6 5"' : ""} points="${points.slice(a, b + 1).join(" ")}"/>`;
+  const blue =
+    visibleLines.limits && now < count - 1
+      ? `<polyline class="budgetLine" fill="none" stroke="#326bc5" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="3 4" points="${budgetValues
+          .map((v, i) => x(i) + "," + y(v))
+          .slice(Math.max(0, now))
+          .join(" ")}"/>`
+      : "";
   let tick = -100;
   if (!el.querySelector(".graphBody"))
     el.innerHTML =
@@ -467,8 +490,8 @@ function chart(sliding = false) {
    const v = below + ((above - below) * i) / 4;
    return `<path d="M54 ${y(v)} H${w - 10}" stroke="#e6ebe7" stroke-dasharray="4 4"/><text x="0" y="${y(v) + 4}">${(v / 100).toLocaleString("ru", { notation: "compact", maximumFractionDigits: 1 }).replace("тыс.", "к")}</text>`;
  }).join("")}
- ${path(0, Math.min(now, count - 1), false) + path(Math.max(0, now), count - 1, true)}
- ${unit === 0 ? dates.map((d, i) => (details[d]?.length ? `<circle cx="${x(i)}" cy="${y(values[i])}" r="3.3" fill="${d > t ? "#d68c35" : "#19755f"}" stroke="white"/>` : "")).join("") : ""}
+ ${path(0, Math.min(now, count - 1), false) + (visibleLines.plan ? path(Math.max(0, now), count - 1, true) : "") + blue}
+ ${unit === 0 ? dates.map((d, i) => (details[d]?.length && (d <= t || visibleLines.plan) ? `<circle cx="${x(i)}" cy="${y(values[i])}" r="3.3" fill="${d > t ? "#d68c35" : "#19755f"}" stroke="white"/>` : "")).join("") : ""}
  <line class="hoverLine" visibility="hidden" y1="8" y2="${h - 14}" stroke="#60837b" stroke-dasharray="3 3"/>
  ${dates
    .map((d, i) => {
@@ -484,7 +507,18 @@ function chart(sliding = false) {
    })
    .join("")}
  ${now >= 0 && now < count ? `<path d="M${x(now)} 10 V${h - 14}" stroke="#7ea69b" stroke-dasharray="3 4"/><circle cx="${x(now)}" cy="${y(values[now])}" r="6" stroke="white" stroke-width="3" fill="#19755f"/>` : ""}</svg><output hidden></output></div>
- <div class="legend"><span>Факт</span><span>Прогноз</span></div>`;
+ <div class="legend"><span>Факт</span>${lineToggle("plan", "По плану")}${lineToggle("limits", "С учётом лимитов")}</div>
+ ${!s.limit && visibleLines.limits ? '<small class="noBudget">Без недельного лимита прогнозы совпадают.</small>' : ""}`;
+  for (const toggle of el.querySelectorAll("[data-line]")) {
+    toggle.onchange = () => {
+      const key = toggle.dataset.line;
+      visibleLines[key] = toggle.checked;
+      chart();
+      el.querySelector('[data-line="' + key + '"]').focus({
+        preventScroll: true,
+      });
+    };
+  }
   const plot = $(".plot"),
     tip = $("output");
   let pointer;
@@ -513,13 +547,29 @@ function chart(sliding = false) {
     line.setAttribute("visibility", "visible");
     line.setAttribute("x1", x(i));
     line.setAttribute("x2", x(i));
+    const d = dates[i],
+      future = d > t;
+    const projected =
+      future && visibleLines.limits ? budgetValues[i] : values[i];
+    line.setAttribute(
+      "visibility",
+      future && !visibleLines.limits && !visibleLines.plan
+        ? "hidden"
+        : "visible",
+    );
+    if (future && !visibleLines.limits && !visibleLines.plan) {
+      tip.hidden = true;
+      return;
+    }
     tip.innerHTML =
-      "<b>" +
-      full(dates[i]) +
-      " · " +
-      rub(values[i]) +
-      "</b>" +
-      (unit === 0 ? breakdown(details[dates[i]] ?? []) : "");
+      `<b>${full(d)}${future ? "" : " · " + rub(values[i])}</b>` +
+      (future && visibleLines.plan
+        ? `<div class="breakdown planAmount">По плану <b>${rub(values[i])}</b></div>`
+        : "") +
+      (future && visibleLines.limits
+        ? `<div class="breakdown limitAmount">С учётом лимитов <b>${rub(projected)}</b></div><div class="breakdown">Лимиты к дате <b>−${rub(values[i] - projected)}</b></div>`
+        : "") +
+      (unit === 0 ? breakdown(details[d] ?? []) : "");
     tip.style.left =
       Math.max(
         0,
